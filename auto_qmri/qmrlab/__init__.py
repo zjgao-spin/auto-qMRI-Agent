@@ -1,0 +1,1 @@
+"""Python reimplementations of selected qMRLab fit models (MIT demo; cite qMRLab)."""
