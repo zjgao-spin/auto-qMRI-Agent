@@ -204,6 +204,9 @@ def _synthesize_mapwise(
             "vfa_t2_backend": "mrzero_isochromat" if mrzero_vfa_mese else "analytic_spgr_and_se",
             "mtr_mtsat_backend": "sledpike_rp_gre_flash",
             "qmt_backend": "spgr_srp_curve",
+            "qmt_n_preparations": int(angles_qmt.size),
+            "qmt_angles_deg": [float(a) for a in np.unique(angles_qmt)],
+            "qmt_offsets_hz": [float(o) for o in np.unique(offsets_qmt)],
             "mpm_noise": "partially_correlated",
         },
     }

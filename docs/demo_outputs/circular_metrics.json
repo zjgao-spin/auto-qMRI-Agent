@@ -5,6 +5,19 @@
     "vfa_t2_backend": "mrzero_isochromat",
     "mtr_mtsat_backend": "sledpike_rp_gre_flash",
     "qmt_backend": "spgr_srp_curve",
+    "qmt_n_preparations": 15,
+    "qmt_angles_deg": [
+      142.0,
+      426.0,
+      1000.0
+    ],
+    "qmt_offsets_hz": [
+      443.0,
+      1088.0,
+      2732.0,
+      6862.0,
+      17235.0
+    ],
     "mpm_noise": "partially_correlated"
   },
   "comparisons": {
@@ -30,10 +43,11 @@
     },
     "qMT": {
       "r1f": "vfa",
-      "csf_clamp": false
+      "csf_clamp": false,
+      "step": 1
     }
   },
-  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV is compared to a noiseless self-reference of the same mtv fit. PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT kr is less stable than F once noise is added.",
+  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV is compared to a noiseless self-reference of the same mtv fit. PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and 17235 Hz at 142\u00b0, 426\u00b0 and 1000\u00b0. Two powers do not separate F from kr at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. The fit is voxelwise when qmt_step is 1. WM F and kr R\u00b2 stay undefined when the reference is constant inside WM and the fit is not exact. kr is still a little noisier than F. A few percent of CSF voxels can still reach the F or kr bound; WM and GM do not, and the CSF median stays near 0.",
   "stats": {
     "T1": {
       "nmae": 0.007870752310202015,
@@ -41,14 +55,14 @@
       "r2": 0.9985655323213125
     },
     "T2": {
-      "nmae": 0.045658285081547775,
-      "bias": -0.0010630003227962283,
-      "r2": 0.988682226926959
+      "nmae": 0.0456582027621036,
+      "bias": -0.0010628287981110296,
+      "r2": 0.988682190398448
     },
     "PD": {
-      "nmae": 0.016548475287995718,
-      "bias": -0.00905009892981822,
-      "r2": 0.7248731030907798
+      "nmae": 0.01654847683523056,
+      "bias": -0.009050100337801955,
+      "r2": 0.7248730691802505
     },
     "MTR": {
       "nmae": 0.006147556499174498,
@@ -61,18 +75,18 @@
       "r2": 0.9989713003979187
     },
     "MTV": {
-      "nmae": 0.040616365834625946,
-      "bias": 0.00027196213873891586,
-      "r2": 0.9664691908742605
+      "nmae": 0.040616356011491724,
+      "bias": 0.00027196371813733715,
+      "r2": 0.9664691954900517
     },
     "qMT_F_WM": {
-      "nmae": 0.278459263670279,
-      "bias": 0.03568317249417305,
+      "nmae": 0.019719307751640106,
+      "bias": 0.00034658893942832945,
       "r2": NaN
     },
     "qMT_kr_WM": {
-      "nmae": 0.5438955183029175,
-      "bias": 0.08605536460876465,
+      "nmae": 0.0547561518351237,
+      "bias": -0.12938236236572265,
       "r2": NaN
     }
   },

@@ -222,6 +222,59 @@ def test_schematic_text_matches_backend():
     assert path.is_file() and path.stat().st_size > 5_000
 
 
+def test_qmt_protocol_recovers_brainweb_wm_exchange():
+    """Two-power qMT cannot separate kr. The 15-prep protocol has to, even with R1r fixed to R1f."""
+    angles, offsets = default_qmt_protocol()
+    assert angles.size == 15
+    assert set(np.round(angles).astype(int).tolist()) == {142, 426, 1000}
+    assert set(np.round(offsets).astype(int).tolist()) == {443, 1088, 2732, 6862, 17235}
+    # BrainWeb WM forward model: R1r = 1, while the fit fixes R1r = R1f = 0.9.
+    curve = spgr_srp_curve(0.15, 25.0, 0.9, 1.0, 0.03, 1.3e-5, angles, offsets)
+    vol = np.zeros((1, 1, curve.size), dtype=np.float32)
+    vol[0, 0] = curve.astype(np.float32)
+    t1 = np.array([[1.0 / 0.9]], dtype=np.float32)
+    mask = np.ones((1, 1), dtype=np.float32)
+    r1 = np.array([[0.9]], dtype=np.float32)
+    fit = fit_qmt_spgr_map(vol, t1, mask, r1f_map=r1, clamp_csf=False)
+    assert abs(float(fit["F"][0, 0]) - 0.15) < 0.005
+    assert abs(float(fit["kr"][0, 0]) - 25.0) < 1.5
+
+    rng = np.random.default_rng(42)
+    sigma = 0.0023
+    fs = np.empty(24)
+    ks = np.empty(24)
+    for i in range(24):
+        noisy = np.maximum(0.6 * curve + sigma * rng.standard_normal(curve.size), 1e-9)
+        vol[0, 0] = noisy.astype(np.float32)
+        one = fit_qmt_spgr_map(vol, t1, mask, r1f_map=r1, clamp_csf=False)
+        fs[i] = one["F"][0, 0]
+        ks[i] = one["kr"][0, 0]
+    assert np.mean(np.abs(fs - 0.15)) / 0.15 < 0.1
+    assert abs(float(np.mean(ks)) - 25.0) < 2.0
+    assert np.mean(np.abs(ks - 25.0)) / 25.0 < 0.15
+    assert np.mean(ks > 44.0) == 0.0
+
+
+def test_qmt_stride_fits_tissue_whose_block_corner_is_empty():
+    """Stride must not leave a tissue at 0 when the block corner is background."""
+    angles, offsets = default_qmt_protocol()
+    curve = spgr_srp_curve(0.15, 25.0, 0.9, 1.0, 0.03, 1.3e-5, angles, offsets)
+    vol = np.zeros((8, 8, curve.size), dtype=np.float32)
+    labels = np.zeros((8, 8), dtype=np.int8)
+    mask = np.zeros((8, 8), dtype=np.float32)
+    # Block (0:4, 0:4): corner (0, 0) is background. WM sits inside the block.
+    labels[1:4, 1:4] = 2
+    mask[1:4, 1:4] = 1
+    vol[1:4, 1:4] = curve.astype(np.float32)
+    t1 = np.full((8, 8), 1.0 / 0.9, dtype=np.float32)
+    r1 = np.full((8, 8), 0.9, dtype=np.float32)
+    fit = fit_qmt_spgr_map(vol, t1, mask, step=4, labels=labels, r1f_map=r1, clamp_csf=False)
+    wm = labels == 2
+    assert np.all(fit["F"][wm] > 0.1)
+    assert np.all(np.abs(fit["kr"][wm] - 25.0) < 2.0)
+    assert fit["F"][0, 0] == 0.0
+
+
 def test_brainweb_hero_slice_is_axial_z182():
     _arrays, meta = load_brainweb_slice()
     assert meta.plane == "axial"

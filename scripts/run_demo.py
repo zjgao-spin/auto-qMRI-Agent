@@ -56,10 +56,14 @@ def main() -> int:
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--no-mrzero", action="store_true", help="Analytic VFA + mono-exponential SE T2")
-    parser.add_argument("--qmt-step", type=int, default=None, help="Voxel stride for qmt_spgr fit")
+    parser.add_argument(
+        "--qmt-step",
+        type=int,
+        default=1,
+        help="Voxel stride for qmt_spgr. 1 fits every masked voxel. "
+        "A stride above 1 fits one voxel per tissue in each block.",
+    )
     args = parser.parse_args()
-    if args.qmt_step is None:
-        args.qmt_step = 6 if args.phantom == "brain" else 1
 
     rng = np.random.default_rng(args.seed)
     out = args.out
@@ -139,7 +143,7 @@ def main() -> int:
         "MTR": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTsat": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTV": {"reference": "noiseless_self"},
-        "qMT": {"r1f": "vfa", "csf_clamp": False},
+        "qMT": {"r1f": "vfa", "csf_clamp": False, "step": args.qmt_step},
     }
     note = {
         "phantom": args.phantom,
@@ -162,7 +166,15 @@ def main() -> int:
             "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
             f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
             "scale failure and is reported in the metrics, including the overview box. "
-            "qMT kr is less stable than F once noise is added."
+            "qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and "
+            "17235 Hz at 142°, 426° and 1000°. Two powers do not separate F from kr "
+            "at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma "
+            "uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. "
+            "The fit is voxelwise when qmt_step is 1. WM F and kr R² stay undefined "
+            "when the reference is constant inside WM and the fit is not exact. "
+            "kr is still a little noisier than F. A few percent of CSF voxels can "
+            "still reach the F or kr bound; WM and GM do not, and the CSF median "
+            "stays near 0."
         ),
         "stats": stats,
         "qmrlab_models": [
