@@ -2,16 +2,21 @@
 
 Open-source educational demo of a Pulseq → simulation → qMRLab-style fitting loop on a digital phantom; not a clinical diagnostic tool and not in-vivo or scanner validation.
 
-End-to-end **quantitative MRI** demonstration: **pypulseq** pulse sequences → **MRzero** (single-pool) + **two-pool MT** forward model → **qMRLab-style** fitting in Python. Cite qMRLab. No qMRLab, hMRI, or other GPL source is copied. This repository is MIT; the MRzero-Core dependency is AGPL-3.0 (see [License](#license)).
+End-to-end **quantitative MRI** demonstration: **pypulseq** pulse sequences → single-pool signal (MRzero on the circular phantom, analytic spoiled GRE on the BrainWeb hero) + a **Sled–Pike RP** two-pool forward model → **qMRLab-style** fitting in Python. Cite qMRLab. No qMRLab, hMRI, or other GPL source is copied. This repository is MIT; the MRzero-Core dependency is AGPL-3.0 (see [License](#license)).
 
-One shared **circular digital phantom with WM / GM / CSF compartments** supplies the reference maps for every fit.
+The figures in this README are the **BrainWeb** hero: subject 04, mid-axial **z = 182**. The circular WM / GM / CSF disk is the MRzero and recovery-test path. That disk is not a brain.
 
 ## Limits
 
-- **Phantom.** Circular digital phantom with WM / GM / CSF compartments. This is not a brain or a brain-like image.
-- **Metrics.** NMAE, bias, and R² are internal-consistency checks against this phantom. T1, T2, PD, and MTV use the phantom maps. MTR and MTsat use a noise-free run of the same forward model, and MTsat has no separate absolute ground truth here. They are not physical, in-vivo, or scanner validation.
-- **MTV.** Simplified implementation (`MTV = 1 − PD` after CSF calibration). Full k-means segmentation and spline receive-profile correction are deferred.
-- **qMT.** Full quantitative MT voxel fitting is not in this demo. It stays under [Next increments](#next-increments-not-in-this-demo).
+- **Scope.** Educational digital-phantom demo. Not a clinical diagnostic tool, and not physical, in-vivo, or scanner validation. Every number below is internal consistency on this phantom.
+- **Phantom.** Hero data are `data/brainweb/brainweb_subj04_slice182_sub2.npz` (anatomical axial, z = 182, in-plane subsample 2). `python scripts/run_demo.py` with no flag runs the circular 32×32 disk through MRzero. That path is for recovery checks. It does not replace the hero figures.
+- **Hero VFA / T2.** Analytic Ernst spoiled GRE and a mono-exponential spin echo, because the slice is too large for per-voxel MRzero. The circular path is the one that runs MRzero `isochromat_sim`.
+- **What each metric is compared to.** T1, T2, PD, and qMT F/kr use phantom design maps. MTR and MTsat are scored against the two-pool design, with only partially correlated noise across contrasts. They are not a noiseless copy of the same simulated volumes. MTV on the hero is a noiseless self-reference of the same `mtv` fit, not an independent measurement.
+- **MTsat R².** `docs/demo_outputs/metrics.json` has **0.999559** (write **0.9996**). The overview figure prints R² to three decimals, so that cell reads 1.000. That rounding is not a perfect score.
+- **qMT.** The reported fit is Sled–Pike RP `qmt_spgr`: 15 preparations (qMRLab offsets 443, 1088, 2732, 6862, 17235 Hz at 142° and 426°, plus 1000° at those offsets; pulse 10.2 ms, TR 25 ms, readout 7°). R1f is 1/T1 from the VFA fit, `clamp_csf=false`, `--qmt-step 1`. It is not a phenomenological MT-on/off scale.
+- **Residual kr bias.** White-matter kr bias on the hero is about **+0.56 s⁻¹** (JSON bias `+0.556`). R1r is fixed equal to the VFA R1f. The phantom's white matter is R1r = 1 s⁻¹ and R1f = 0.9 s⁻¹, so that assumption leaves a positive floor. White-matter F and kr R² stay undefined: the reference is constant inside the mask and the fit is not exact. A few percent of CSF voxels still hit the F or kr bound. Those voxels set the kr error-map color scale. White matter and gray matter do not, and the CSF median stays near 0 without a clamp.
+- **Coil gain.** The coil-gain panel in `qmt_maps.png` is systematically low. The estimate is a smooth of white-matter M0, and that M0 still carries proton density, so the fit sits below the true multiplicative coil. The error panel is negative across the slice.
+- **MTV.** The map is still the simplified `MTV = 1 − PD` step after CSF calibration (Mezer et al., 2013), not the full pipeline. The demo does add a k-means tissue split and this smooth white-matter coil estimate. It does not add the Mezer spline receive profile. The hero MTV number is the noiseless self-reference above.
 
 ## Where this demo sits
 
@@ -21,8 +26,8 @@ This repository is a thin Python end-to-end educational demo. It is not a replac
 |------|------|------------------------|
 | [Pulseq](https://github.com/pulseq/pulseq) | Open `.seq` pulse-sequence standard | Demo sequences are written in that format. They have not been run on a scanner. |
 | [pypulseq](https://github.com/pulseq/pypulseq) | Python package for Pulseq sequence design | Used to write the `.seq` files. |
-| [MRzero-Core](https://github.com/MRsources/MRzero-Core) | Isochromat simulation of Pulseq sequences (AGPL-3.0) | Single-pool spoilt GRE on the circular phantom. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)). |
-| [qMRLab](https://github.com/qMRLab/qMRLab) | Quantitative MRI simulation, fitting, and protocols | Fitting style for a few models, reimplemented in Python. Not qMRLab's qMT toolbox. |
+| [MRzero-Core](https://github.com/MRsources/MRzero-Core) | Isochromat simulation of Pulseq sequences (AGPL-3.0) | Single-pool spoilt GRE and spin echo on the circular phantom. The BrainWeb hero does not use it for VFA/T2. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)). |
+| [qMRLab](https://github.com/qMRLab/qMRLab) | Quantitative MRI simulation, fitting, and protocols | Python reimplementation of a few models, including Sled–Pike RP `qmt_spgr`. Not qMRLab's qMT toolbox, and no upstream source is copied. |
 | [hMRI](https://github.com/hMRI-group/hMRI-toolbox) | SPM toolbox for MPM / MTsat | Neighboring tool. GPL-2.0 source is not copied. |
 | [QUIT](https://github.com/spinicist/QUIT) | C++ quantitative MRI tools | Neighboring tool. |
 | [QSMxT](https://github.com/QSMxT/QSMxT) | Quantitative susceptibility mapping pipeline | Neighboring tool. |
@@ -32,43 +37,80 @@ This repository is a thin Python end-to-end educational demo. It is not a replac
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python scripts/run_demo.py
+python scripts/run_demo.py --phantom brain   # BrainWeb slice (README figures)
+python scripts/run_demo.py                   # circular 32×32 + MRzero VFA/T2
 ```
 
-Outputs under `output/`:
+| Command | Phantom | VFA / MESE |
+|---------|---------|------------|
+| `--phantom brain` | BrainWeb slice `.npz` ([`data/brainweb/`](data/brainweb/README.md)) | analytic (slice too large for per-voxel MRzero) |
+| default circular | 32×32 WM/GM/CSF disk | MRzero multi-TR spoiled GRE + spin-echo |
 
-| Path | Content |
-|------|---------|
-| `output/sequences/*.seq` | Pulseq files from **pypulseq** |
-| `output/fitted_maps.npz` | T1, T2, PD, MTR, MTsat, MTV |
-| `output/figures/maps.png` | Phantom maps vs fit |
-| `output/metrics.json` | NMAE / bias / R² |
+Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz` (T1, T2, PD, MTR, MTsat, MTV, qMT F, qMT kr), `figures/`, and `metrics.json` (NMAE / bias / R²).
 
-Use `--no-mrzero` for a fast smoke test (~1 s). The default path runs **MRzero** `isochromat_sim` on each tissue compartment (CPU-friendly; ~1–2 min).
+## Demo (BrainWeb slice)
 
-## Pipeline
+Committed figures come from `python scripts/run_demo.py --phantom brain --seed 42` (analytic VFA/T2; Sled–Pike RP MPM + qMT synthesis; R1f from VFA; `clamp_csf=false`; `--qmt-step 1`). Each comparison panel is **reference | fit | error**. These are internal-consistency checks on a digital phantom, not physical validation.
 
-1. **Sequences (`auto_qmri/sequences/`)** — spoiled GRE for VFA T1, MPM (PDw/T1w/MTw), and MESE echo times (pypulseq → `.seq`).
-2. **Simulation**
-   - **MRzero**: spoilt GRE per compartment via `CustomVoxelPhantom` + `isochromat_sim` (MRzero does not model MT; see [MRzero FAQ](https://mrsources.github.io/MRzero-Core/faq.html)).
-   - **Two-pool forward model** (`auto_qmri/twopool.py`): phenomenological MT-on/off signal scale for MTR / MTsat. Not full quantitative MT voxel fitting.
-3. **Fitting (`auto_qmri/qmrlab/`)** — Python reimplementations in the style of qMRLab models:
+**Pulse sequence (pypulseq spoiled GRE):**
 
-| Map | qMRLab module | Reference |
-|-----|---------------|-----------|
+![Sequence waveform](docs/demo_outputs/sequence_waveform.png)
+
+**Method schematic (sequence → synthesis → fitting):**
+
+![Method schematic](docs/demo_outputs/method_schematic.png)
+
+**Results overview (maps + metrics from the same run):**
+
+![BrainWeb demo overview](docs/demo_outputs/demo_overview.png)
+
+Classic and qMT map grids: [`docs/demo_outputs/maps.png`](docs/demo_outputs/maps.png), [`docs/demo_outputs/qmt_maps.png`](docs/demo_outputs/qmt_maps.png). Exact values: [`docs/demo_outputs/metrics.json`](docs/demo_outputs/metrics.json).
+
+Hero summary (seed 42), rounded from that JSON. MTsat R² is **0.9996**, not 1.000.
+
+| Map | nmae | bias | R² |
+|-----|------|------|-----|
+| T1 | 0.0090 | +0.00035 s | 0.998 |
+| T2 | 0.0110 | +9.3×10⁻⁵ s | 0.990 |
+| PD | 0.0385 | −0.027 | 0.951 |
+| MTR | 0.0059 | −0.00088 | 0.997 |
+| MTsat | 0.0077 | +1.9×10⁻⁵ | 0.9996 |
+| MTV | 0.0100 | +0.00091 | 0.999 |
+| qMT F (WM) | 0.0233 | −0.0023 | undefined |
+| qMT kr (WM) | 0.0518 | +0.556 s⁻¹ | undefined |
+
+The circular **MRzero** run is supporting recovery testing. It does not replace these figures. Its maps are [`circular_maps.png`](docs/demo_outputs/circular_maps.png), [`circular_qmt_maps.png`](docs/demo_outputs/circular_qmt_maps.png), and [`circular_metrics.json`](docs/demo_outputs/circular_metrics.json).
+
+### BrainWeb data
+
+- Portable slice: `data/brainweb/brainweb_subj04_slice182_sub2.npz` — anatomical **axial** plane, **z = 182** on the MRzero subject-04 volume (Z superior, about 0–361 at 0.5 mm). In-plane subsample 2 only. This is a mid-axial cut (lateral ventricles and basal ganglia), not the inferior posterior-fossa slice at z=90.
+- Regenerate: see [`data/brainweb/README.md`](data/brainweb/README.md) and `scripts/export_brain_slice.py`. Full NIfTI volumes are not in git.
+- Citations: [BrainWeb](https://brainweb.bic.mni.mcgill.ca/) (Collins et al., *NeuroImage* 1998); [MRzero-Core](https://github.com/MRsources/MRzero-Core) (Loktyushin et al., MRM 2021); [pypulseq](https://github.com/pulseq/pypulseq) (Ravi et al., JOSS 2019).
+
+## Pipeline (what is actually simulated)
+
+1. **Sequences** — spoiled GRE (VFA, MPM) and spin-echo MESE blocks (`auto_qmri/sequences/`), written with pypulseq.
+2. **VFA T1 + MESE T2** — On the circular phantom, MRzero `isochromat_sim(..., perfect_spoiling=True)` of a **multi-TR** spoiled GRE whose block lengths sum to the nominal TR (single isochromat; perfect spoiling already removes transverse magnetization), plus a spin-echo. `--phantom brain` and `--no-mrzero` use the analytic Ernst spoiled GRE and a mono-exponential SE. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)).
+3. **MTR / MTsat** — Sled–Pike RP MPM flashes (`twopool.py`). Noise on PDw/T1w/MTon/MToff is **only partially correlated** (a shared factor plus an independent draw per contrast), so ratios do not cancel. Metrics compare the fits to **design** values of that two-pool model, not to a noiseless copy of the simulated volumes.
+4. **qMT F, kr** — `spgr_srp_curve` + `qmt_spgr`, with **R1f = 1/T1 from the VFA fit**. CSF is fitted; it is not overwritten to F=kr=0. The acquisition is 15 preparations: qMRLab's five offsets (443, 1088, 2732, 6862, 17235 Hz) at 142° and 426°, plus a 1000° pulse at those same offsets (10.2 ms rectangular pulse, TR 25 ms, readout 7°). Two powers leave F and kr nearly collinear at the demo SNR, and kr is not identified; the third power is what separates them. Every masked voxel is fit (`--qmt-step 1`). A larger stride fits one voxel per tissue in each block. Painting only the corner tissue, which is what stride 6 used to do, left about a quarter of BrainWeb white matter at F = kr = 0. R1r is fixed equal to R1f. BrainWeb WM uses R1r = 1 s⁻¹ and R1f = 0.9 s⁻¹, so kr keeps a residual bias of about +0.56 s⁻¹. Design R1f plus a CSF clamp exists only as `fit_qmt_spgr_map_ablation_design_r1_csf_clamp` and is not what the figures or recovery tests report.
+5. **MTV and PD** — MTV in `metrics.json` is against a **noiseless self-reference** of the same `mtv` fit (`MTV = 1 − PD` after CSF calibration). **PD** is CSF-calibrated M0 versus phantom PD normalized to CSF=1. On the MRzero path, M0 is first divided by the GRE T2 weight at the ADC (3.845 ms). A negative R² is a scale failure and is shown in the overview, not dropped. The coil-gain fit is systematically low, as described under [Limits](#limits).
+
+## Fitting (`auto_qmri/qmrlab/`)
+
+| Map | Model | Reference |
+|-----|-------|-----------|
 | T1, M0 | `vfa_t1` | Fram et al., 1987 |
-| T2 | MESE log-fit | classic multi-echo SE |
+| T2 | MESE log-fit | multi-echo SE |
 | MTR | `mt_ratio` | semi-quantitative MTR |
-| MTsat | `mt_sat` / `MTSAT_exec` | Helms et al., MRM 2008 |
-| MTV | `mtv` (simplified) | Mezer et al., Nat Med 2013; full k-means + spline B1− deferred |
+| MTsat | `mt_sat` | Helms et al., MRM 2008 |
+| MTV | `mtv` (simplified `1 − PD`) | Mezer et al., Nat Med 2013; not the full spline pipeline |
+| qMT F, kr | `qmt_spgr` (SledPikeRP) | Sled & Pike, MRM 2001 |
 
 ## Phantom parameters
 
-Built in `auto_qmri/phantom.py`:
+Circular disk (`auto_qmri/phantom.py`): WM follows the qMRLab `qmt_spgr` starting vector `F=0.16`, `kr=30 s⁻¹`, `R1f=1 s⁻¹`, `R1r=1 s⁻¹`, `T2f=30 ms`. GM and CSF use labeled example compartment values.
 
-- **WM** two-pool defaults follow qMRLab `qmt_spgr` starting vector: `F=0.16`, `kr=30 s⁻¹`, `R1f=1 s⁻¹`, `R1r=1 s⁻¹`, `T2f=30 ms`.
-- **GM / CSF** use labeled example compartment values (T1/T2/PD) consistent with qMRLab tutorial ranges.
-- **MTV ground truth**: `1 − PD` after CSF calibration (final step of qMRLab `mtv.fit`).
+BrainWeb hero (`auto_qmri/brainweb_phantom.py`): WM `F=0.15`, `kr=25 s⁻¹`, `R1f=0.9 s⁻¹`, `R1r=1 s⁻¹`; GM `F=0.07`, `kr=16 s⁻¹`, `R1f=0.6 s⁻¹`, `R1r=1 s⁻¹`; CSF `F=0`, `kr=0`. The phantom MTV array is `1 − PD` after CSF calibration. The reported MTV metric does not use that array; it uses the noiseless self-reference.
 
 ## Tests
 
@@ -77,12 +119,16 @@ pip install pytest
 pytest tests/ -q
 ```
 
+`tests/test_simulation_honesty.py` checks MRzero recovery on the circular phantom (T1 in the analytic range, tight MTV), that qMT CSF F is low **without** a clamp, and that a shared-scale self-copy of MTR does not pass the ratio gate. This repository has no GitHub Actions workflow. `pytest` is the check.
+
 ## Citations
 
 - Pulseq: Layton KJ, Kroboth S, Jia F, et al. *Pulseq: A rapid and hardware-independent pulse sequence prototyping framework.* Magnetic Resonance in Medicine, 2017, 77(4):1544–1552. [doi:10.1002/mrm.26235](https://doi.org/10.1002/mrm.26235). Code: [pulseq/pulseq](https://github.com/pulseq/pulseq).
 - PyPulseq: Ravi KS, Geethanath S, Vaughan JT. *PyPulseq: A Python Package for MRI Pulse Sequence Design.* Journal of Open Source Software, 2019, 4(42):1725. [doi:10.21105/joss.01725](https://doi.org/10.21105/joss.01725). Code: [pulseq/pypulseq](https://github.com/pulseq/pypulseq).
 - MRzero: Loktyushin A, Herz K, Dang N, et al. *MRzero – Automated discovery of MRI sequences using supervised learning.* Magnetic Resonance in Medicine, 2021, 86(2):709–724. [doi:10.1002/mrm.28727](https://doi.org/10.1002/mrm.28727). Code: [MRsources/MRzero-Core](https://github.com/MRsources/MRzero-Core).
+- BrainWeb: Collins et al., *NeuroImage* 1998. [brainweb.bic.mni.mcgill.ca](https://brainweb.bic.mni.mcgill.ca/).
 - qMRLab: Karakuzu A, Boudreau M, Duval T, et al. *qMRLab: Quantitative MRI analysis, under one umbrella.* Journal of Open Source Software, 2020, 5(53):2343. [doi:10.21105/joss.02343](https://doi.org/10.21105/joss.02343). Code: [qMRLab/qMRLab](https://github.com/qMRLab/qMRLab). Style reimplementation only; no upstream source is copied. Upstream qMRLab is MIT; the citation remains required.
+- qMT: Sled JG, Pike GB. *Quantitative imaging of magnetization transfer exchange and relaxation properties in vivo using MRI.* Magnetic Resonance in Medicine, 2001, 46(5):923–931. [doi:10.1002/mrm.1278](https://doi.org/10.1002/mrm.1278). Spoiled-GRE signal equation: Sled JG, Pike GB, Journal of Magnetic Resonance, 2000. [doi:10.1006/jmre.2000.2059](https://doi.org/10.1006/jmre.2000.2059).
 - MTsat: Helms G, Dathe H, Kallenberg K, Dechent P. *High-resolution maps of magnetization transfer with inherent correction for RF inhomogeneity and T1 relaxation obtained from 3D FLASH MRI.* Magnetic Resonance in Medicine, 2008, 60(6):1396–1407. [doi:10.1002/mrm.21732](https://doi.org/10.1002/mrm.21732).
 - MTV: Mezer A, et al. *Quantifying the local tissue volume and composition in individual brains with magnetic resonance imaging.* Nature Medicine, 2013, 19(12):1667–1672. [doi:10.1038/nm.3390](https://doi.org/10.1038/nm.3390). This demo uses the simplified `1 − PD` step, not the full pipeline.
 
@@ -102,9 +148,10 @@ Community Pulseq material. This repository is not course content.
 
 ## Next increments (not in this demo)
 
-- Full `qmt_spgr` (SledPikeRP/CW, Yarnykh, Ramani) voxel fitting ([Sled and Pike, JMR 2000](https://doi.org/10.1006/jmre.2000.2059))
-- Full `mtv` segmentation + spline receive profile (`mtv_mrQ_Seg_kmeans_simple`)
-- `qmt_sirfse` / `qmt_bssfp`, ihMT, spin-lock
+Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Still not in this demo:
+
+- Continuous-wave, Ramani, `qmt_sirfse`, `qmt_bssfp`, ihMT, and spin-lock. A Yarnykh option exists in the fitter and is not the reported path.
+- The Mezer spline receive profile (`mtv_mrQ` spline B1−). The current coil estimate is a Gaussian smooth of white-matter M0, and it runs low.
 
 ## License
 
