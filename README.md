@@ -1,6 +1,6 @@
 # auto-qMRI demo
 
-End-to-end **quantitative MRI** demonstration: **pypulseq** pulse sequences → forward models → **qMRLab-style** fitting in Python (reimplementations; cite qMRLab and original papers). This repository is **MIT**; [qMRLab](https://github.com/qMRLab/qMRLab) is **BSD-3-Clause**.
+End-to-end **quantitative MRI** demonstration: **pypulseq** pulse sequences → forward models → **qMRLab-style** fitting in Python (reimplementations; cite qMRLab and original papers). This repository is **MIT**; [qMRLab](https://github.com/qMRLab/qMRLab) is [MIT License](https://github.com/qMRLab/qMRLab/blob/master/LICENSE) (Copyright NeuroPoly, 2017).
 
 The default **circular brain-like phantom** (WM / GM / CSF in `auto_qmri/phantom.py`) supplies **design/reference map values** for consistency checks—not independent physical validation.
 
@@ -37,7 +37,7 @@ Optional BrainWeb slice: `python scripts/run_demo.py --phantom brain` (experimen
 
 1. **Sequences** — spoiled GRE (VFA, MPM flashes) and **90°–180° spin-echo** blocks per MESE TE (`auto_qmri/sequences/`).
 2. **VFA T1 + MESE T2**
-   - **Default (circular, MRzero on):** MRzero `isochromat_sim` on exported `.seq` files.
+   - **Default (circular, MRzero on):** multi-TR spoiled GRE (block RF, spoiler gradients, T1-dependent TR train) simulated with MRzero `isochromat_sim(..., perfect_spoiling=True)`; exported `.seq` snippets are shortened for inspection.
    - **`--no-mrzero` or large brain slice:** analytic spoiled GRE + `PD·exp(−TE/T2)`.
 3. **MTR / MTsat (MPM flashes)** — two-pool **Sled & Pike RP** steady-state GRE (`spgr_sledpike.calc_mxy`) with rectangular MT prep; not simulated in MRzero (MT unsupported there).
 4. **qMT F, kr** — separate **qmt_spgr** fit on `spgr_srp_curve` synthetic protocol (same Sled–Pike RP forward model).

@@ -1,7 +1,7 @@
 """Sled & Pike qMT-SPGR forward models (qMRLab ``qmt_spgr`` / ``SPGR_Srp_fun``).
 
 Python reimplementation following Sled & Pike, MRM 46:923-931 (2001) and the
-equations in qMRLab (BSD-3-Clause; cite Karakuzu et al., JOSS 2020).
+equations in qMRLab (MIT; cite Karakuzu et al., JOSS 2020).
 """
 
 from __future__ import annotations

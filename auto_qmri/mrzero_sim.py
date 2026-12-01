@@ -11,9 +11,8 @@ from typing import Optional
 
 import MRzeroCore as mr0
 import numpy as np
-import pypulseq as pp
 
-from auto_qmri.sequences.pypulseq_protocols import spoiled_gre, spin_echo
+from auto_qmri.sequences.pypulseq_protocols import spoiled_gre, spin_echo, tr_repetitions_for_t1
 
 
 def _prep_sim_data(phantom: mr0.CustomVoxelPhantom) -> mr0.SimData:
@@ -22,9 +21,38 @@ def _prep_sim_data(phantom: mr0.CustomVoxelPhantom) -> mr0.SimData:
     return data
 
 
-def _import_seq(seq_pulseq: pp.Sequence, seq_path: Path) -> mr0.Sequence:
-    seq_pulseq.write(str(seq_path))
-    return mr0.Sequence.import_file(str(seq_path))
+def _steady_gre_signal(
+    flip_deg: float,
+    tr: float,
+    te: float,
+    pd: float,
+    t1: float,
+    t2: float,
+    *,
+    spin_count: int = 48,
+) -> float:
+    """Spoiled GRE steady-state magnitude via multi-TR sequence + perfect spoiling."""
+    n_tr = tr_repetitions_for_t1(t1, tr)
+    n_adc = 4
+    ppseq = spoiled_gre(flip_deg, tr, te, n_adc=n_adc, n_tr=n_tr, steady_state=True)
+    tmp = Path("/tmp") / f"auto_qmri_gre_{flip_deg}_{n_tr}.seq"
+    ppseq.write(str(tmp))
+    seq = mr0.Sequence.import_file(str(tmp))
+
+    phantom = mr0.CustomVoxelPhantom(
+        pos=[[0.0, 0.0, 0.0]],
+        PD=pd,
+        T1=t1,
+        T2=t2,
+    )
+    data = _prep_sim_data(phantom)
+    sig = mr0.isochromat_sim(
+        seq, data, spin_count=spin_count, perfect_spoiling=True, print_progress=False
+    )
+    arr = np.abs(sig.detach().cpu().numpy().reshape(-1)).astype(np.float64)
+    if arr.size < n_adc:
+        return float(np.max(arr) if arr.size else 0.0)
+    return float(np.max(arr[-n_adc:]))
 
 
 def simulate_spgr_scalar(
@@ -35,24 +63,13 @@ def simulate_spgr_scalar(
     t1: float,
     t2: float,
     seq_path: Optional[Path] = None,
-    spin_count: int = 80,
+    spin_count: int = 48,
 ) -> float:
-    """Spoiled GRE steady-state signal at ADC (one compartment) via MRzero ``isochromat_sim``."""
-    if seq_path is not None and seq_path.is_file():
-        seq = mr0.Sequence.import_file(str(seq_path))
-    else:
-        tmp = Path("/tmp") / "auto_qmri_gre.seq"
-        seq = _import_seq(spoiled_gre(flip_deg, tr, te), tmp)
-
-    phantom = mr0.CustomVoxelPhantom(
-        pos=[[0.0, 0.0, 0.0]],
-        PD=pd,
-        T1=t1,
-        T2=t2,
+    """Spoiled GRE steady-state ADC signal (one compartment) via MRzero."""
+    del seq_path  # Runtime rebuild with T1-dependent TR count (exported .seq is illustrative only).
+    return _steady_gre_signal(
+        flip_deg, tr, te, pd, t1, t2, spin_count=spin_count
     )
-    data = _prep_sim_data(phantom)
-    sig = mr0.isochromat_sim(seq, data, spin_count=spin_count, print_progress=False)
-    return float(np.abs(sig.cpu().numpy()).max())
 
 
 def simulate_spin_echo_scalar(
@@ -61,14 +78,16 @@ def simulate_spin_echo_scalar(
     t1: float,
     t2: float,
     seq_path: Optional[Path] = None,
-    spin_count: int = 120,
+    spin_count: int = 64,
 ) -> float:
     """Spin-echo signal at echo time ``te`` (one compartment) via MRzero."""
     if seq_path is not None and seq_path.is_file():
         seq = mr0.Sequence.import_file(str(seq_path))
     else:
         tmp = Path("/tmp") / "auto_qmri_se.seq"
-        seq = _import_seq(spin_echo(te), tmp)
+        spoiled = spin_echo(te)
+        spoiled.write(str(tmp))
+        seq = mr0.Sequence.import_file(str(tmp))
 
     phantom = mr0.CustomVoxelPhantom(
         pos=[[0.0, 0.0, 0.0]],
@@ -77,5 +96,8 @@ def simulate_spin_echo_scalar(
         T2=t2,
     )
     data = _prep_sim_data(phantom)
-    sig = mr0.isochromat_sim(seq, data, spin_count=spin_count, print_progress=False)
-    return float(np.abs(sig.cpu().numpy()).max())
+    sig = mr0.isochromat_sim(
+        seq, data, spin_count=spin_count, perfect_spoiling=True, print_progress=False
+    )
+    arr = np.abs(sig.detach().cpu().numpy().reshape(-1)).astype(np.float64)
+    return float(np.max(arr)) if arr.size else 0.0

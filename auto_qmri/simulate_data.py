@@ -88,7 +88,6 @@ def _synthesize_mapwise(
             if not np.any(sel):
                 continue
             for i, fa in enumerate(flip_vfa):
-                path = seq_dir / f"gre_vfa_fa{int(fa)}_tr15ms.seq"
                 vfa[sel, i] = simulate_spgr_scalar(
                     fa,
                     tr_vfa,
@@ -96,7 +95,6 @@ def _synthesize_mapwise(
                     comp.PD,
                     comp.T1,
                     comp.T2,
-                    seq_path=path if path.is_file() else None,
                 )
             for j, te in enumerate(te_mese):
                 te_ms = int(round(te * 1000))
