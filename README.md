@@ -17,12 +17,30 @@ Outputs under `output/`:
 | Path | Content |
 |------|---------|
 | `output/sequences/*.seq` | Pulseq files from **pypulseq** |
-| `output/fitted_maps.npz` | T1, T2, PD, MTR, MTsat, MTV |
+| `output/fitted_maps.npz` | T1, T2, PD, MTR, MTsat, MTV, qMT_F, qMT_kr, CoilGain |
 | `output/figures/maps.png` | Ground truth vs fit |
 | `output/metrics.json` | NMAE / bias / R² (classic maps + qMT **F/kr on WM**) |
 | `output/figures/qmt_maps.png` | qMT and coil-gain comparison |
 
-Use `--no-mrzero` for a fast smoke test (~1 s). The default path runs **MRzero** `isochromat_sim` on each tissue compartment (CPU-friendly; ~1–2 min).
+Use `--no-mrzero` for a fast smoke test (~1 s). The default path runs **MRzero** `isochromat_sim` on each tissue compartment (CPU-friendly; ~15 s on this repo’s CI VM).
+
+## Demo results (from `python3 scripts/run_demo.py`)
+
+These files are committed under `docs/demo_outputs/` from an actual run on branch `cursor/qmri-qmt-spgr-mtv-097d` (MRzero enabled, default `--qmt-step 2`). Each comparison figure has three columns per row: **truth** (phantom or noise-free pipeline reference), **fit** (qMRLab-style Python fitter), **error**.
+
+**Classic relaxometry + MT + MTV** (`auto_qmri.viz.save_map_comparison` → `run_demo.py`):
+
+![Classic maps: T1, T2, PD, MTR, MTsat, MTV](docs/demo_outputs/maps.png)
+
+**qMT (SledPikeRP) and coil gain** — fitted `qMT_F`, `qMT_kr`, and estimated receive profile vs synthetic ground-truth coil gain used in simulation:
+
+![qMT F, qMT kr, coil gain](docs/demo_outputs/qmt_maps.png)
+
+**Animated fitted maps** — one frame per map, built from `output/fitted_maps.npz` immediately after the same run (no synthetic anatomy):
+
+![Fitted maps GIF](docs/demo_outputs/demo_maps.gif)
+
+Ground-truth column in `maps.png` uses the shared digital phantom (T1/T2/PD/MTR) or noise-free references for MTsat/MTV as in `scripts/run_demo.py`. qMT rows compare to phantom **F** / **kr** on WM and simulated **CoilGain_true**.
 
 ## Pipeline
 
