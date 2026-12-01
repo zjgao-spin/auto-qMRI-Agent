@@ -52,7 +52,7 @@ def main() -> int:
     parser.add_argument("--qmt-step", type=int, default=None, help="Voxel stride for qmt_spgr fit")
     args = parser.parse_args()
     if args.qmt_step is None:
-        args.qmt_step = 6 if args.phantom == "brain" else 2
+        args.qmt_step = 6 if args.phantom == "brain" else 1
 
     rng = np.random.default_rng(args.seed)
     out = args.out
@@ -82,7 +82,17 @@ def main() -> int:
     mtv_out = fit_mtv(t1, m0, mask)
 
     t_qmt = time.perf_counter()
-    qmt_fit = fit_qmt_spgr_map(data["qMTdata"], t1, mask, model="SledPikeRP", step=args.qmt_step)
+    r1f_design = (1.0 / np.maximum(phantom.T1, 1e-6)).astype(np.float32)
+    qmt_fit = fit_qmt_spgr_map(
+        data["qMTdata"],
+        t1,
+        mask,
+        model="SledPikeRP",
+        step=args.qmt_step,
+        labels=phantom.labels,
+        csf_label=3,
+        r1f_map=r1f_design,
+    )
     print(f"qmt_spgr fit: {time.perf_counter() - t_qmt:.1f}s (step={args.qmt_step})")
 
     pd_map = mtv_out["PD_cal"]
@@ -115,9 +125,9 @@ def main() -> int:
         "use_mrzero_vfa_t2": use_mrzero,
         "synthesis": data.get("synthesis_meta"),
         "metrics_note": (
-            "Compares fitted maps to phantom map values or noise-free pipeline references "
-            "(MTR/MTsat/MTV). This is an internal consistency check, not validation against "
-            "independent physical ground truth."
+            "T1/T2/PD/qMT_F/kr compare to phantom design maps; MTR/MTsat compare to noise-free "
+            "MPM references from the same forward model. Internal consistency only, not "
+            "independent physical validation."
         ),
         "stats": stats,
         "qmrlab_models": [
@@ -164,11 +174,22 @@ def main() -> int:
             mask,
         )
 
+    docs = ROOT / "docs" / "demo_outputs"
     if args.phantom == "circular" and not args.no_mrzero:
-        docs = ROOT / "docs" / "demo_outputs"
         docs.mkdir(parents=True, exist_ok=True)
-        for name in ("maps.png", "qmt_maps.png"):
-            shutil.copy2(fig_dir / name, docs / name)
+        shutil.copy2(metrics_path, docs / "circular_metrics.json")
+    if args.phantom == "brain":
+        docs.mkdir(parents=True, exist_ok=True)
+        for name in (
+            "sequence_waveform.png",
+            "method_schematic.png",
+            "demo_overview.png",
+            "maps.png",
+            "qmt_maps.png",
+        ):
+            p = fig_dir / name
+            if p.is_file():
+                shutil.copy2(p, docs / name)
         shutil.copy2(metrics_path, docs / "metrics.json")
 
     np.savez_compressed(

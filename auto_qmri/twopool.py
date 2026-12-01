@@ -13,7 +13,8 @@ from auto_qmri.phantom import TwoPoolParams
 from auto_qmri.qmrlab.spgr_sledpike import calc_mxy, compute_sf_free, compute_wb, expm2x2
 
 # qMRLab mt_sat-style rectangular MT prep (simplified; fixed offset/duration)
-_MT_ANGLE_DEG = 220.0
+# Stronger rectangular prep so semi-quantitative MTR/MTsat stay above noise (Sled–Pike RP MPM approx.).
+_MT_ANGLE_DEG = 600.0
 _MT_OFFSET_HZ = 2000.0
 _T2R_BOUNDS = 1.3e-5
 _MT_TAU_S = 10.2e-3

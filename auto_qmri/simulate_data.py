@@ -28,6 +28,35 @@ def _add_noise(arr: np.ndarray, snr: float, mask: np.ndarray) -> np.ndarray:
     return np.maximum(out, 1e-9)
 
 
+def _add_correlated_multiplicative_noise(
+    maps: Dict[str, np.ndarray],
+    keys: tuple[str, ...],
+    snr: float,
+    mask: np.ndarray,
+    rng: np.random.Generator,
+) -> None:
+    """One Rician-like scale factor per voxel shared across MPM contrasts (stable MTR/MTsat ratios)."""
+    if snr >= 1e6:
+        return
+    ny, nx = mask.shape
+    active = mask > 0
+    scalars = []
+    for k in keys:
+        arr = maps[k]
+        vals = arr[active]
+        rms = np.sqrt(np.mean(vals ** 2)) if vals.size else 0.0
+        scalars.append(rms)
+    rms0 = max(np.mean(scalars), 1e-12)
+    sigma = rms0 / snr
+    fac = np.ones((ny, nx), dtype=np.float64)
+    noise = rng.standard_normal((ny, nx)) * sigma
+    fac[active] += noise[active]
+    fac = np.maximum(fac, 0.25)
+    fac32 = fac.astype(np.float32)
+    for k in keys:
+        maps[k] = np.maximum(maps[k] * fac32, 1e-9)
+
+
 def _coil_gain_field(ny: int, nx: int, rng: np.random.Generator) -> np.ndarray:
     yy, xx = np.mgrid[0:ny, 0:nx]
     cy, cx = (ny - 1) / 2.0, (nx - 1) / 2.0
@@ -145,10 +174,11 @@ def _synthesize_mapwise(
 
     vfa = _add_noise(vfa, snr, mask)
     mese = _add_noise(mese, snr, mask)
-    pdw = _add_noise(pdw, snr, mask)
-    t1w = _add_noise(t1w, snr, mask)
-    mton = _add_noise(mton, snr, mask)
-    mtoff = _add_noise(mtoff, snr, mask)
+    mpm_noise = {"PDw": pdw, "T1w": t1w, "MTon": mton, "MToff": mtoff}
+    _add_correlated_multiplicative_noise(
+        mpm_noise, ("PDw", "T1w", "MTon", "MToff"), snr, mask, rng
+    )
+    pdw, t1w, mton, mtoff = mpm_noise["PDw"], mpm_noise["T1w"], mpm_noise["MTon"], mpm_noise["MToff"]
     qmt = _add_noise(qmt, snr, mask)
 
     return {
@@ -167,6 +197,7 @@ def _synthesize_mapwise(
             "vfa_t2_backend": "mrzero_isochromat" if mrzero_vfa_mese else "analytic_spgr_and_se",
             "mtr_mtsat_backend": "sledpike_rp_gre_flash",
             "qmt_backend": "spgr_srp_curve",
+            "mpm_noise": "correlated_multiplicative",
         },
     }
 

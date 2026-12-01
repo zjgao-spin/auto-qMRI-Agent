@@ -1,0 +1,61 @@
+{
+  "phantom": "circular",
+  "use_mrzero_vfa_t2": true,
+  "synthesis": {
+    "vfa_t2_backend": "mrzero_isochromat",
+    "mtr_mtsat_backend": "sledpike_rp_gre_flash",
+    "qmt_backend": "spgr_srp_curve",
+    "mpm_noise": "correlated_multiplicative"
+  },
+  "metrics_note": "T1/T2/PD/qMT_F/kr compare to phantom design maps; MTR/MTsat compare to noise-free MPM references from the same forward model. Internal consistency only, not independent physical validation.",
+  "stats": {
+    "T1": {
+      "nmae": 0.20236115676875793,
+      "bias": -0.2769320324415297,
+      "r2": 0.7457480220465809
+    },
+    "T2": {
+      "nmae": 0.056996043470846726,
+      "bias": 0.002519721003967946,
+      "r2": 0.9798122989495388
+    },
+    "PD": {
+      "nmae": 0.06950111975706515,
+      "bias": 0.0632460201819112,
+      "r2": -2.9955456855324276
+    },
+    "MTR": {
+      "nmae": 3.590057073254914e-06,
+      "bias": 1.605877206345235e-07,
+      "r2": 0.9999999974536219
+    },
+    "MTsat": {
+      "nmae": 3.997597479510999e-06,
+      "bias": 1.0162479130306645e-09,
+      "r2": 0.9999999994713552
+    },
+    "MTV": {
+      "nmae": 0.2774972316349982,
+      "bias": 0.00910995165956886,
+      "r2": 0.9468429792183792
+    },
+    "qMT_F_WM": {
+      "nmae": 0.3165683783431491,
+      "bias": -0.03604183560390083,
+      "r2": NaN
+    },
+    "qMT_kr_WM": {
+      "nmae": 0.41611961223666244,
+      "bias": -11.330720134372823,
+      "r2": NaN
+    }
+  },
+  "qmrlab_models": [
+    "vfa_t1",
+    "MESE T2",
+    "mt_ratio",
+    "mt_sat",
+    "mtv",
+    "qmt_spgr SledPikeRP"
+  ]
+}

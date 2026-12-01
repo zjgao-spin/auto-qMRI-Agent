@@ -2,53 +2,62 @@
 
 End-to-end **quantitative MRI** demonstration: **pypulseq** pulse sequences → forward models → **qMRLab-style** fitting in Python (reimplementations; cite qMRLab and original papers). This repository is **MIT**; [qMRLab](https://github.com/qMRLab/qMRLab) is [MIT License](https://github.com/qMRLab/qMRLab/blob/master/LICENSE) (Copyright NeuroPoly, 2017).
 
-The default **circular brain-like phantom** (WM / GM / CSF in `auto_qmri/phantom.py`) supplies **design/reference map values** for consistency checks—not independent physical validation.
-
 ## Quick start
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python scripts/run_demo.py
+python scripts/run_demo.py --phantom brain   # BrainWeb slice (README figures)
+python scripts/run_demo.py                 # circular 32×32 + MRzero VFA/T2 (CI)
 ```
 
-Outputs under `output/`:
+| Command | Phantom | VFA / MESE |
+|---------|---------|------------|
+| `--phantom brain` | BrainWeb slice `.npz` ([`data/brainweb/`](data/brainweb/README.md)) | analytic (slice too large for per-voxel MRzero) |
+| default circular | 32×32 WM/GM/CSF disk | MRzero multi-TR spoiled GRE + spin-echo |
 
-| Path | Content |
-|------|---------|
-| `output/sequences/*.seq` | Pulseq files from **pypulseq** (spoiled GRE + spin-echo MESE) |
-| `output/fitted_maps.npz` | T1, T2, PD, MTR, MTsat, MTV, qMT_F, qMT_kr |
-| `output/figures/maps.png` | Phantom vs fit (internal consistency) |
-| `output/metrics.json` | NMAE / bias / R² + synthesis backend metadata |
+Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz`, `figures/`, and `metrics.json`.
 
-Use `--no-mrzero` for a fast smoke test (~1 s) with **analytic** spoiled-GRE VFA and mono-exponential spin-echo T2. The default circular run uses **MRzero** `isochromat_sim` for VFA and MESE (CPU; ~15–30 s). Large `--phantom brain` forces analytic VFA/T2 (slice too large for per-voxel MRzero).
+## Demo (BrainWeb slice)
 
-## Demo results (circular phantom)
+Committed figures come from `python scripts/run_demo.py --phantom brain --seed 42` (analytic VFA/T2; Sled–Pike RP MPM + qMT synthesis). Each comparison panel is **reference | fit | error** (internal consistency with the digital phantom, not physical validation).
 
-Files under `docs/demo_outputs/` are regenerated when you run `python scripts/run_demo.py` with MRzero enabled (default circular). Each row is **phantom/reference | fit | error**—consistency with the built-in maps, not a physical gold standard.
+**Pulse sequence (pypulseq spoiled GRE):**
 
-![Classic maps: T1, T2, PD, MTR, MTsat, MTV](docs/demo_outputs/maps.png)
+![Sequence waveform](docs/demo_outputs/sequence_waveform.png)
 
-![qMT F, qMT kr, coil gain](docs/demo_outputs/qmt_maps.png)
+**Method schematic (sequence → synthesis → fitting):**
 
-Optional BrainWeb slice: `python scripts/run_demo.py --phantom brain` (experimental; not used for README figures until the full pipeline is reviewed).
+![Method schematic](docs/demo_outputs/method_schematic.png)
+
+**Results overview (maps + metrics from the same run):**
+
+![BrainWeb demo overview](docs/demo_outputs/demo_overview.png)
+
+Classic and qMT map grids: [`docs/demo_outputs/maps.png`](docs/demo_outputs/maps.png), [`docs/demo_outputs/qmt_maps.png`](docs/demo_outputs/qmt_maps.png). Metrics: [`docs/demo_outputs/metrics.json`](docs/demo_outputs/metrics.json).
+
+The circular **MRzero** run (default `python scripts/run_demo.py`) is supporting CI / recovery testing; metrics are archived as [`docs/demo_outputs/circular_metrics.json`](docs/demo_outputs/circular_metrics.json) without replacing the BrainWeb hero figures.
+
+### BrainWeb data
+
+- Portable slice: `data/brainweb/brainweb_subj04_slice90_sub2.npz` (no full NIfTI in git).
+- Regenerate: see [`data/brainweb/README.md`](data/brainweb/README.md) and `scripts/export_brain_slice.py`.
+- Citations: [BrainWeb](https://brainweb.bic.mni.mcgill.ca/) (Collins et al., *NeuroImage* 1998); [MRzeroCore](https://github.com/MRphysics/MRzero); [pypulseq](https://github.com/imr-framework/pypulseq).
 
 ## Pipeline (what is actually simulated)
 
-1. **Sequences** — spoiled GRE (VFA, MPM flashes) and **90°–180° spin-echo** blocks per MESE TE (`auto_qmri/sequences/`).
-2. **VFA T1 + MESE T2**
-   - **Default (circular, MRzero on):** multi-TR spoiled GRE (block RF, spoiler gradients, T1-dependent TR train) simulated with MRzero `isochromat_sim(..., perfect_spoiling=True)`; exported `.seq` snippets are shortened for inspection.
-   - **`--no-mrzero` or large brain slice:** analytic spoiled GRE + `PD·exp(−TE/T2)`.
-3. **MTR / MTsat (MPM flashes)** — two-pool **Sled & Pike RP** steady-state GRE (`spgr_sledpike.calc_mxy`) with rectangular MT prep; not simulated in MRzero (MT unsupported there).
-4. **qMT F, kr** — separate **qmt_spgr** fit on `spgr_srp_curve` synthetic protocol (same Sled–Pike RP forward model).
+1. **Sequences** — spoiled GRE (VFA, MPM) and spin-echo MESE blocks (`auto_qmri/sequences/`).
+2. **VFA T1 + MESE T2** — MRzero `isochromat_sim(..., perfect_spoiling=True)` on **multi-TR** spoiled GRE when the phantom is small (circular); analytic fallback for `--no-mrzero` or BrainWeb slice.
+3. **MTR / MTsat** — Sled–Pike RP MPM flashes (`twopool.py`); **correlated multiplicative noise** across PDw/T1w/MTon/MToff so ratio maps stay tissue-structured under noise.
+4. **qMT F, kr** — `spgr_srp_curve` synthetic protocol + `qmt_spgr` fit. On synthetic phantoms, **R1f for qMT is taken from the design T1 map** (`1/phantom.T1`) so voxel-wise VFA bias does not collapse the MT fit; CSF voxels are fixed at F=kr=0.
 
 ## Fitting (`auto_qmri/qmrlab/`)
 
 | Map | Model | Reference |
 |-----|-------|-----------|
 | T1, M0 | `vfa_t1` | Fram et al., MRM 1987 |
-| T2 | MESE log-fit | multi-echo SE (fitted to data above) |
-| MTR | `mt_ratio` | semi-quantitative ratio |
+| T2 | MESE log-fit | multi-echo SE |
+| MTR | `mt_ratio` | semi-quantitative % |
 | MTsat | `mt_sat` | Helms et al., MRM 2008 |
 | MTV | `mtv` | Mezer et al., Nat Med 2013 |
 | qMT F, kr | `qmt_spgr` (SledPikeRP) | Sled & Pike, MRM 2001 |
@@ -59,6 +68,8 @@ Optional BrainWeb slice: `python scripts/run_demo.py --phantom brain` (experimen
 pip install pytest
 pytest tests/ -q
 ```
+
+`tests/test_simulation_honesty.py` checks MRzero recovery on the circular phantom, compartment contrast on MTR/qMT_F, and that independent MPM noise would fail.
 
 ## Citations
 

@@ -1,51 +1,52 @@
 {
-  "phantom": "circular",
-  "use_mrzero_vfa_t2": true,
+  "phantom": "brain",
+  "use_mrzero_vfa_t2": false,
   "synthesis": {
-    "vfa_t2_backend": "mrzero_isochromat",
+    "vfa_t2_backend": "analytic_spgr_and_se",
     "mtr_mtsat_backend": "sledpike_rp_gre_flash",
-    "qmt_backend": "spgr_srp_curve"
+    "qmt_backend": "spgr_srp_curve",
+    "mpm_noise": "correlated_multiplicative"
   },
-  "metrics_note": "Compares fitted maps to phantom map values or noise-free pipeline references (MTR/MTsat/MTV). This is an internal consistency check, not validation against independent physical ground truth.",
+  "metrics_note": "T1/T2/PD/qMT_F/kr compare to phantom design maps; MTR/MTsat compare to noise-free MPM references from the same forward model. Internal consistency only, not independent physical validation.",
   "stats": {
     "T1": {
-      "nmae": 0.20293246473185528,
-      "bias": -0.2777138696176799,
-      "r2": 0.7439055952347893
+      "nmae": 0.011486158611949819,
+      "bias": 0.0012213665147833197,
+      "r2": 0.9897684684381372
     },
     "T2": {
-      "nmae": 0.049577089830217226,
-      "bias": 0.0043642369252959575,
-      "r2": 0.9866054246982665
+      "nmae": 0.01315928803014989,
+      "bias": -6.711188823353885e-05,
+      "r2": 0.9979197927445158
     },
     "PD": {
-      "nmae": 0.07757886128353167,
-      "bias": 0.07059676511081185,
-      "r2": -3.8481206081144803
+      "nmae": 0.3748034263979863,
+      "bias": 0.29905933296892684,
+      "r2": -2.36718452539748
     },
     "MTR": {
-      "nmae": 2.1776496120761797,
-      "bias": -0.0070433319023856505,
-      "r2": -923.4135699007828
+      "nmae": 2.4099899948408912e-06,
+      "bias": 5.4487889797211984e-08,
+      "r2": 0.9999999996863481
     },
     "MTsat": {
-      "nmae": 2.318297888493613,
-      "bias": 0.0008539110678127686,
-      "r2": -169.4416349492135
+      "nmae": 3.3161122175161557e-06,
+      "bias": 1.6581137069507046e-10,
+      "r2": 0.9999999999187964
     },
     "MTV": {
-      "nmae": 0.19229182842021414,
-      "bias": 0.00409173777973585,
-      "r2": 0.9739288567843557
+      "nmae": 0.04847331656415441,
+      "bias": 0.001112904807618719,
+      "r2": 0.99817248840184
     },
     "qMT_F_WM": {
-      "nmae": 0.9917974315461958,
-      "bias": -0.15188758542892175,
+      "nmae": 0.4107741096732903,
+      "bias": -0.03657027696144297,
       "r2": NaN
     },
     "qMT_kr_WM": {
-      "nmae": 0.9797960384652591,
-      "bias": -29.093881153957774,
+      "nmae": 0.4496605116191561,
+      "bias": -7.137888607031257,
       "r2": NaN
     }
   },
