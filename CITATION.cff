@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: >-
+  Please cite this repository as educational software.
+  It is a digital-phantom demo, not a journal paper,
+  and not scanner or in-vivo validation.
+type: software
+title: auto-qMRI demo
+version: 0.1.0
+date-released: "2026-12-01"
+abstract: >-
+  Open-source educational demo of a Pulseq to simulation to qMRLab-style
+  fitting loop on a digital phantom. Not a clinical diagnostic tool and
+  not in-vivo or scanner validation.
+authors:
+  - given-names: Zijian
+    family-names: Gao
+    alias: zjgao-spin
+repository-code: https://github.com/zjgao-spin/auto-qMRI-Agent
+url: https://github.com/zjgao-spin/auto-qMRI-Agent
+license: MIT

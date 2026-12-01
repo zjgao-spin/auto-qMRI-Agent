@@ -1,5 +1,7 @@
 # auto-qMRI demo
 
+[![tests](https://github.com/zjgao-spin/auto-qMRI-Agent/actions/workflows/tests.yml/badge.svg)](https://github.com/zjgao-spin/auto-qMRI-Agent/actions/workflows/tests.yml)
+
 Open-source educational demo of a Pulseq → simulation → qMRLab-style fitting loop on a digital phantom; not a clinical diagnostic tool and not in-vivo or scanner validation.
 
 End-to-end **quantitative MRI** demonstration: **pypulseq** pulse sequences → single-pool signal (MRzero on the circular phantom, analytic spoiled GRE on the BrainWeb hero) + a **Sled–Pike RP** two-pool forward model → **qMRLab-style** fitting in Python. Cite qMRLab. No qMRLab, hMRI, or other GPL source is copied. This repository is MIT; the MRzero-Core dependency is AGPL-3.0 (see [License](#license)).
@@ -119,7 +121,11 @@ pip install pytest
 pytest tests/ -q
 ```
 
-`tests/test_simulation_honesty.py` checks MRzero recovery on the circular phantom (T1 in the analytic range, tight MTV), that qMT CSF F is low **without** a clamp, and that a shared-scale self-copy of MTR does not pass the ratio gate. This repository has no GitHub Actions workflow. `pytest` is the check.
+`tests/test_simulation_honesty.py` checks MRzero recovery on the circular phantom (T1 in the analytic range, tight MTV), that qMT CSF F is low **without** a clamp, and that a shared-scale self-copy of MTR does not pass the ratio gate. GitHub Actions runs `pytest tests/` on pushes to `main` and on pull requests into `main`. `pytest` is the check.
+
+## How to cite
+
+Cite this repository as educational software, using [`CITATION.cff`](CITATION.cff). That file is not a journal article and does not add a paper or DOI.
 
 ## Citations
 
