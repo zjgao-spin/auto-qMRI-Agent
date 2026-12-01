@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""End-to-end quantitative MRI demo (classic models, shared brain phantom)."""
+"""End-to-end quantitative MRI demo (classic maps + qmt_spgr + mtv)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -14,96 +16,269 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from auto_qmri.metrics import masked_stats
+from auto_qmri.brainweb_phantom import build_digital_brain_phantom
+from auto_qmri.demo_figures import plot_demo_overview, plot_method_schematic, plot_sequence_waveform
+from auto_qmri.metrics import masked_stats, ratio_recovery_is_nontrivial
+from auto_qmri.mrzero_sim import GRE_SAMPLE_TIME_S
 from auto_qmri.phantom import build_brain_phantom
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
 from auto_qmri.qmrlab.mt_sat import fit_mtsat
-from auto_qmri.qmrlab.mtv import fit_mtv_simple
+from auto_qmri.qmrlab.mtv import fit_mtv
+from auto_qmri.qmrlab.qmt_spgr import fit_qmt_spgr_map
 from auto_qmri.qmrlab.t2_relaxometry import fit_t2_mese
 from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
 from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences
-from auto_qmri.simulate_data import synthesize
+from auto_qmri.simulate_data import MPM_MT, MPM_PD, MPM_T1, design_mtr_mtsat, synthesize
 from auto_qmri.viz import save_map_comparison
+
+
+def _undo_gre_t2_weight(m0: np.ndarray, t2: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    weight = np.exp(-GRE_SAMPLE_TIME_S / np.maximum(t2, 1e-4))
+    out = np.where(mask > 0, m0 / np.maximum(weight, 1e-6), 0.0)
+    return out.astype(np.float32)
+
+
+def _pd_reference(phantom) -> np.ndarray:
+    csf = phantom.labels == 3
+    if np.any(csf):
+        return phantom.PD / float(np.mean(phantom.PD[csf]))
+    return phantom.PD / float(np.mean(phantom.PD[phantom.mask > 0]))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "output")
+    parser.add_argument(
+        "--phantom",
+        choices=("brain", "circular"),
+        default="circular",
+        help="circular 32x32 uses MRzero for VFA/T2 when enabled; brain slice is analytic VFA/T2 only",
+    )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--no-mrzero", action="store_true", help="Skip MRzero (faster smoke test)")
+    parser.add_argument("--no-mrzero", action="store_true", help="Analytic VFA + mono-exponential SE T2")
+    parser.add_argument(
+        "--qmt-step",
+        type=int,
+        default=1,
+        help="Voxel stride for qmt_spgr. 1 fits every masked voxel. "
+        "A stride above 1 fits one voxel per tissue in each block.",
+    )
     args = parser.parse_args()
-    np.random.seed(args.seed)
 
+    rng = np.random.default_rng(args.seed)
     out = args.out
     seq_dir = out / "sequences"
     build_demo_sequences(seq_dir)
-    phantom = build_brain_phantom(32, 32)
-    data = synthesize(phantom, seq_dir, snr=100.0, use_mrzero=not args.no_mrzero)
+
+    if args.phantom == "brain":
+        phantom = build_digital_brain_phantom()
+        use_mrzero = False
+    else:
+        phantom = build_brain_phantom(32, 32)
+        use_mrzero = not args.no_mrzero
+
+    print(f"Phantom: {args.phantom} shape=({phantom.ny},{phantom.nx}) mrzero_vfa_t2={use_mrzero}")
+    t0 = time.perf_counter()
+    data = synthesize(phantom, seq_dir, snr=250.0, use_mrzero=use_mrzero, rng=rng)
+    print(f"Synthesis: {time.perf_counter() - t0:.1f}s backend={data.get('synthesis_meta')}")
 
     mask = phantom.mask
     t1, m0 = fit_vfa_t1(data["VFA"], data["VFA_FA"], float(data["VFA_TR"]), mask=mask)
     t2 = fit_t2_mese(data["MESE"], data["MESE_TE"], mask=mask)
+    if use_mrzero:
+        # Fitted M0 includes exp(-t/T2) at the GRE ADC. Remove it before PD/MTV.
+        m0 = _undo_gre_t2_weight(m0, t2, mask)
     mtr = fit_mtr(data["MTon"], data["MToff"], mask=mask)
-    mtsat, r1 = fit_mtsat(
-        data["MTon"],
-        data["T1w"],
-        data["PDw"],
-        (6.0, 28e-3),
-        (20.0, 18e-3),
-        (6.0, 28e-3),
-        mask=mask,
+    mtsat, _ = fit_mtsat(
+        data["MTon"], data["T1w"], data["PDw"],
+        MPM_MT, MPM_T1, MPM_PD, mask=mask,
     )
-    mtv_out = fit_mtv_simple(t1, m0, mask)
+    mtv_out = fit_mtv(t1, m0, mask)
 
-    # PD map: CSF-calibrated M0 from mtv step
+    t_qmt = time.perf_counter()
+    # Reported qMT uses the VFA T1 map. Design R1f + CSF F=kr=0 is an ablation only.
+    r1f_vfa = (1.0 / np.maximum(t1, 1e-6)).astype(np.float32)
+    qmt_fit = fit_qmt_spgr_map(
+        data["qMTdata"],
+        t1,
+        mask,
+        model="SledPikeRP",
+        step=args.qmt_step,
+        labels=phantom.labels,
+        csf_label=3,
+        r1f_map=r1f_vfa,
+        clamp_csf=False,
+    )
+    print(f"qmt_spgr fit: {time.perf_counter() - t_qmt:.1f}s (step={args.qmt_step}, r1f=vfa, csf_clamp=False)")
+
     pd_map = mtv_out["PD_cal"]
+    pd_ref = _pd_reference(phantom)
 
-    data_nf = synthesize(phantom, seq_dir, snr=1e9, use_mrzero=not args.no_mrzero)
-    mtsat_ref, _ = fit_mtsat(
-        data_nf["MTon"], data_nf["T1w"], data_nf["PDw"],
-        (6.0, 28e-3), (20.0, 18e-3), (6.0, 28e-3), mask=mask,
-    )
-    mtr_ref = fit_mtr(data_nf["MTon"], data_nf["MToff"], mask=mask)
+    mtr_ref, mtsat_ref = design_mtr_mtsat(phantom)
+    # MTV reference is a noiseless rerun of the same mtv fit (self-reference).
+    data_nf = synthesize(phantom, seq_dir, snr=1e9, use_mrzero=use_mrzero, rng=np.random.default_rng(args.seed))
+    t1_nf, m0_nf = fit_vfa_t1(data_nf["VFA"], data_nf["VFA_FA"], float(data_nf["VFA_TR"]), mask=mask)
+    if use_mrzero:
+        t2_nf = fit_t2_mese(data_nf["MESE"], data_nf["MESE_TE"], mask=mask)
+        m0_nf = _undo_gre_t2_weight(m0_nf, t2_nf, mask)
+    mtv_ref = fit_mtv(t1_nf, m0_nf, mask)["MTV"]
 
-    pd_ref = phantom.PD / np.mean(phantom.PD[phantom.labels == 3])
-
+    tissue_wm = phantom.labels == 2
     stats = {
         "T1": masked_stats(t1, phantom.T1, mask),
         "T2": masked_stats(t2, phantom.T2, mask),
         "PD": masked_stats(pd_map, pd_ref, mask),
         "MTR": masked_stats(mtr, mtr_ref, mask),
         "MTsat": masked_stats(mtsat, mtsat_ref, mask),
-        "MTV": masked_stats(mtv_out["MTV"], phantom.MTV, mask),
+        "MTV": masked_stats(mtv_out["MTV"], mtv_ref, mask),
+        "qMT_F_WM": masked_stats(qmt_fit["F"], phantom.F, tissue_wm),
+        "qMT_kr_WM": masked_stats(qmt_fit["kr"], phantom.kr, tissue_wm),
     }
 
     metrics_path = out / "metrics.json"
+    comparisons = {
+        "T1": {"reference": "phantom_design"},
+        "T2": {"reference": "phantom_design"},
+        "PD": {"reference": "phantom_pd_csf_cal"},
+        "MTR": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
+        "MTsat": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
+        "MTV": {"reference": "noiseless_self"},
+        "qMT": {"r1f": "vfa", "csf_clamp": False, "step": args.qmt_step},
+    }
     note = {
+        "phantom": args.phantom,
+        "use_mrzero_vfa_t2": use_mrzero,
+        "synthesis": data.get("synthesis_meta"),
+        "comparisons": comparisons,
+        "metrics_note": (
+            "Internal consistency on a digital phantom, not a diagnostic tool and not "
+            "validation against an independent physical measurement. "
+            "T1, T2, PD, and qMT F/kr are compared to phantom design maps. "
+            "qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. "
+            "MTR and MTsat are compared to design values of the two-pool model "
+            "(not a noiseless copy of the simulated volumes). Channel noise is only "
+            "partially correlated, so a shared scale does not cancel in the ratios. "
+            "At the demo SNR those ratio R² values can still sit near 1 because the "
+            "MT contrast is large; that is high-SNR agreement with the design model, "
+            "and a cancelling-noise self-copy is rejected even when its R² is also ~1. "
+            "MTV is compared to a noiseless self-reference of the same mtv fit. "
+            "PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. "
+            "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
+            f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
+            "scale failure and is reported in the metrics, including the overview box. "
+            "qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and "
+            "17235 Hz at 142°, 426° and 1000°. Two powers do not separate F from kr "
+            "at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma "
+            "uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. "
+            "The fit is voxelwise when qmt_step is 1. WM F and kr R² stay undefined "
+            "when the reference is constant inside WM and the fit is not exact. "
+            "kr is still a little noisier than F. A few percent of CSF voxels can "
+            "still reach the F or kr bound; WM and GM do not, and the CSF median "
+            "stays near 0."
+        ),
         "stats": stats,
-        "note": "MTsat has no absolute ground truth in this phantom; MTR ref is noise-free ratio.",
-        "qmrlab_models": ["vfa_t1", "mt_ratio", "mt_sat", "mtv (simplified)", "MESE T2"],
-        "next_increments": ["full qmt_spgr", "mtv k-means + spline coil", "ihMT"],
+        "qmrlab_models": [
+            "vfa_t1", "MESE T2", "mt_ratio", "mt_sat", "mtv", "qmt_spgr SledPikeRP",
+        ],
+    }
+    if args.phantom == "brain" and getattr(phantom, "brainweb_meta", None) is not None:
+        meta = phantom.brainweb_meta
+        note["brainweb_slice"] = {
+            "slice_idx": meta.slice_idx,
+            "axis": meta.axis,
+            "plane": meta.plane,
+            "subsample_inplane": meta.subsample,
+            "source": meta.source,
+        }
+    # Record whether the MTR/MTsat numbers would survive the non-trivial gate.
+    note["mtr_mtsat_nontrivial"] = {
+        key: ratio_recovery_is_nontrivial(
+            noise_model=comparisons[key]["noise"],
+            reference=comparisons[key]["reference"],
+            nmae=stats[key]["nmae"],
+            r2=stats[key]["r2"],
+            nmae_max=0.05,
+            r2_min=0.9,
+        )
+        for key in ("MTR", "MTsat")
     }
     metrics_path.write_text(json.dumps(note, indent=2))
 
+    fig_dir = out / "figures"
     save_map_comparison(
-        out / "figures" / "maps.png",
+        fig_dir / "maps.png",
         [
             (t1, phantom.T1, "T1 [s]"),
             (t2, phantom.T2, "T2 [s]"),
             (pd_map, pd_ref, "PD (CSF=1)"),
             (mtr, mtr_ref, "MTR [%]"),
             (mtsat, mtsat_ref, "MTsat [%]"),
-            (mtv_out["MTV"], phantom.MTV, "MTV"),
+            (mtv_out["MTV"], mtv_ref, "MTV"),
+        ],
+        mask,
+    )
+    save_map_comparison(
+        fig_dir / "qmt_maps.png",
+        [
+            (qmt_fit["F"], phantom.F, "qMT F"),
+            (qmt_fit["kr"], phantom.kr, "qMT kr [1/s]"),
+            (mtv_out["CoilGain"], data.get("CoilGain_true", mtv_out["CoilGain"]), "Coil gain"),
         ],
         mask,
     )
 
+    if args.phantom == "brain":
+        wave = fig_dir / "sequence_waveform.png"
+        schematic = fig_dir / "method_schematic.png"
+        overview = fig_dir / "demo_overview.png"
+        backend = data["synthesis_meta"]["vfa_t2_backend"]
+        plot_sequence_waveform(wave)
+        plot_method_schematic(schematic, vfa_t2_backend=backend)
+        meta = phantom.brainweb_meta
+        plot_demo_overview(
+            overview,
+            wave,
+            schematic,
+            metrics_path,
+            {"T1": t1, "MTR": mtr, "MTV": mtv_out["MTV"], "qMT_F": qmt_fit["F"]},
+            mask,
+            slice_label=(
+                f"BrainWeb subj04 axial z={meta.slice_idx}, "
+                f"in-plane subsample {meta.subsample}"
+            ),
+        )
+
+    docs = ROOT / "docs" / "demo_outputs"
+    if args.phantom == "circular" and not args.no_mrzero:
+        docs.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(metrics_path, docs / "circular_metrics.json")
+        for src, dest in (
+            ("maps.png", "circular_maps.png"),
+            ("qmt_maps.png", "circular_qmt_maps.png"),
+        ):
+            p = fig_dir / src
+            if p.is_file():
+                shutil.copy2(p, docs / dest)
+    if args.phantom == "brain":
+        docs.mkdir(parents=True, exist_ok=True)
+        for name in (
+            "sequence_waveform.png",
+            "method_schematic.png",
+            "demo_overview.png",
+            "maps.png",
+            "qmt_maps.png",
+        ):
+            p = fig_dir / name
+            if p.is_file():
+                shutil.copy2(p, docs / name)
+        shutil.copy2(metrics_path, docs / "metrics.json")
+
     np.savez_compressed(
         out / "fitted_maps.npz",
-        T1=t1, T2=t2, PD=pd_map, MTR=mtr, MTsat=mtsat, MTV=mtv_out["MTV"], mask=mask,
+        T1=t1, T2=t2, PD=pd_map, MTR=mtr, MTsat=mtsat, MTV=mtv_out["MTV"],
+        qMT_F=qmt_fit["F"], qMT_kr=qmt_fit["kr"], mask=mask,
     )
     print(f"Wrote {metrics_path}")
-    print(f"Wrote {out / 'figures' / 'maps.png'}")
     print(json.dumps(stats, indent=2))
     return 0
 

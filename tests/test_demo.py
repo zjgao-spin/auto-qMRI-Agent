@@ -12,6 +12,8 @@ def test_run_demo_fast():
         "--out",
         str(out),
         "--no-mrzero",
+        "--phantom",
+        "circular",
         "--seed",
         "0",
     ]

@@ -1,0 +1,93 @@
+{
+  "file_type": "nifti_phantom_v1",
+  "units": {
+    "gyro": "MHz/T",
+    "B0": "T",
+    "T1": "s",
+    "T2": "s",
+    "T2'": "s",
+    "ADC": "10^-3 mm^2/s",
+    "dB0": "Hz",
+    "B1+": "rel",
+    "B1-": "rel"
+  },
+  "system": {
+    "gyro": 42.5764,
+    "B0": 7
+  },
+  "tissues": {
+    "gm": {
+      "density": "brainweb-subj04.nii.gz[0]",
+      "T1": 1.67,
+      "T2": 0.043,
+      "T2'": 0.82,
+      "ADC": 0.83,
+      "dB0": "brainweb-subj04_dB0.nii.gz[0]",
+      "B1+": [
+        "brainweb-subj04_B1+.nii.gz[0]"
+      ],
+      "B1-": [
+        1.0
+      ]
+    },
+    "wm": {
+      "density": "brainweb-subj04.nii.gz[1]",
+      "T1": 1.22,
+      "T2": 0.037,
+      "T2'": 0.65,
+      "ADC": 0.65,
+      "dB0": "brainweb-subj04_dB0.nii.gz[0]",
+      "B1+": [
+        "brainweb-subj04_B1+.nii.gz[0]"
+      ],
+      "B1-": [
+        1.0
+      ]
+    },
+    "csf": {
+      "density": "brainweb-subj04.nii.gz[2]",
+      "T1": 4.0,
+      "T2": 0.8,
+      "T2'": 0.204,
+      "ADC": 3.19,
+      "dB0": "brainweb-subj04_dB0.nii.gz[0]",
+      "B1+": [
+        "brainweb-subj04_B1+.nii.gz[0]"
+      ],
+      "B1-": [
+        1.0
+      ]
+    },
+    "vessels": {
+      "density": "brainweb-subj04.nii.gz[3]",
+      "T1": 4.0,
+      "T2": 0.8,
+      "T2'": 0.204,
+      "ADC": 3.19,
+      "dB0": "brainweb-subj04_dB0.nii.gz[0]",
+      "B1+": [
+        "brainweb-subj04_B1+.nii.gz[0]"
+      ],
+      "B1-": [
+        1.0
+      ]
+    },
+    "fat": {
+      "density": "brainweb-subj04.nii.gz[4]",
+      "T1": 0.374,
+      "T2": 0.125,
+      "T2'": 0.0117,
+      "ADC": 0.1,
+      "dB0": {
+        "file": "brainweb-subj04_dB0.nii.gz[0]",
+        "func": "x - 1020"
+      },
+      "B1+": [
+        "brainweb-subj04_B1+.nii.gz[0]"
+      ],
+      "B1-": [
+        1.0
+      ]
+    }
+  }
+}

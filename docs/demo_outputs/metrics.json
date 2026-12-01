@@ -1,0 +1,112 @@
+{
+  "phantom": "brain",
+  "use_mrzero_vfa_t2": false,
+  "synthesis": {
+    "vfa_t2_backend": "analytic_spgr_and_se",
+    "mtr_mtsat_backend": "sledpike_rp_gre_flash",
+    "qmt_backend": "spgr_srp_curve",
+    "qmt_n_preparations": 15,
+    "qmt_angles_deg": [
+      142.0,
+      426.0,
+      1000.0
+    ],
+    "qmt_offsets_hz": [
+      443.0,
+      1088.0,
+      2732.0,
+      6862.0,
+      17235.0
+    ],
+    "mpm_noise": "partially_correlated"
+  },
+  "comparisons": {
+    "T1": {
+      "reference": "phantom_design"
+    },
+    "T2": {
+      "reference": "phantom_design"
+    },
+    "PD": {
+      "reference": "phantom_pd_csf_cal"
+    },
+    "MTR": {
+      "reference": "design_twopool",
+      "noise": "partially_correlated"
+    },
+    "MTsat": {
+      "reference": "design_twopool",
+      "noise": "partially_correlated"
+    },
+    "MTV": {
+      "reference": "noiseless_self"
+    },
+    "qMT": {
+      "r1f": "vfa",
+      "csf_clamp": false,
+      "step": 1
+    }
+  },
+  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV is compared to a noiseless self-reference of the same mtv fit. PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and 17235 Hz at 142\u00b0, 426\u00b0 and 1000\u00b0. Two powers do not separate F from kr at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. The fit is voxelwise when qmt_step is 1. WM F and kr R\u00b2 stay undefined when the reference is constant inside WM and the fit is not exact. kr is still a little noisier than F. A few percent of CSF voxels can still reach the F or kr bound; WM and GM do not, and the CSF median stays near 0.",
+  "stats": {
+    "T1": {
+      "nmae": 0.008988264446868463,
+      "bias": 0.0003494582238104243,
+      "r2": 0.9980393027110321
+    },
+    "T2": {
+      "nmae": 0.011019278742910614,
+      "bias": 9.290825948194134e-05,
+      "r2": 0.9903977752842671
+    },
+    "PD": {
+      "nmae": 0.038479128461252926,
+      "bias": -0.027117887828928284,
+      "r2": 0.951128743102593
+    },
+    "MTR": {
+      "nmae": 0.005900067273470969,
+      "bias": -0.0008794377960056178,
+      "r2": 0.9974650755527832
+    },
+    "MTsat": {
+      "nmae": 0.007697713365067791,
+      "bias": 1.8660261636830197e-05,
+      "r2": 0.9995591041910831
+    },
+    "MTV": {
+      "nmae": 0.009995188030331364,
+      "bias": 0.0009113571315890267,
+      "r2": 0.9986131709295378
+    },
+    "qMT_F_WM": {
+      "nmae": 0.02330324286025014,
+      "bias": -0.0022818933082334155,
+      "r2": NaN
+    },
+    "qMT_kr_WM": {
+      "nmae": 0.05179732880635033,
+      "bias": 0.5562184710282494,
+      "r2": NaN
+    }
+  },
+  "qmrlab_models": [
+    "vfa_t1",
+    "MESE T2",
+    "mt_ratio",
+    "mt_sat",
+    "mtv",
+    "qmt_spgr SledPikeRP"
+  ],
+  "brainweb_slice": {
+    "slice_idx": 182,
+    "axis": "z",
+    "plane": "axial",
+    "subsample_inplane": 2,
+    "source": "BrainWeb subject 04 via MRzeroCore load_tissue (3T densities wm=0.7, gm=0.8, csf=1). Axial plane is vol[:, :, z]; subsample is in-plane only."
+  },
+  "mtr_mtsat_nontrivial": {
+    "MTR": true,
+    "MTsat": true
+  }
+}
