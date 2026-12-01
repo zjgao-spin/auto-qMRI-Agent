@@ -1,43 +1,51 @@
 {
+  "phantom": "circular",
+  "use_mrzero_vfa_t2": true,
+  "synthesis": {
+    "vfa_t2_backend": "mrzero_isochromat",
+    "mtr_mtsat_backend": "sledpike_rp_gre_flash",
+    "qmt_backend": "spgr_srp_curve"
+  },
+  "metrics_note": "Compares fitted maps to phantom map values or noise-free pipeline references (MTR/MTsat/MTV). This is an internal consistency check, not validation against independent physical ground truth.",
   "stats": {
     "T1": {
-      "nmae": 0.007920559914360043,
-      "bias": -0.0005922203692864245,
-      "r2": 0.9984276500444896
+      "nmae": 0.9979700913916023,
+      "bias": -1.3657259631142988,
+      "r2": -5.21845173500588
     },
     "T2": {
-      "nmae": 0.050920574729425044,
-      "bias": 0.0014458994755125422,
-      "r2": 0.9805269392083406
+      "nmae": 0.05055599611778534,
+      "bias": 0.0008804156760296483,
+      "r2": 0.9855349099240169
     },
     "PD": {
-      "nmae": 0.07946872818930731,
-      "bias": 0.07231654402777904,
-      "r2": -3.7015358128946483
+      "nmae": 0.527106148288875,
+      "bias": -0.4147034918698739,
+      "r2": -350.12628428817067
     },
     "MTR": {
-      "nmae": 0.04629852130361099,
-      "bias": -0.007957253574339811,
-      "r2": 0.9058478637243098
+      "nmae": 2.1669849662103156,
+      "bias": 0.03697489355894023,
+      "r2": -920.662892337299
     },
     "MTsat": {
-      "nmae": 0.049611134426861006,
-      "bias": 0.0003075586371781381,
-      "r2": 0.9760041093851195
+      "nmae": 2.2608180020626585,
+      "bias": 0.0003284790441652697,
+      "r2": -163.46027646268172
     },
     "MTV": {
-      "nmae": 0.2622101156842536,
-      "bias": -0.007224323906133734,
-      "r2": 0.8935854928168638
+      "nmae": 0.9999999999795409,
+      "bias": 23375806850.555885,
+      "r2": -0.028339029359037538
     },
     "qMT_F_WM": {
-      "nmae": 0.4561726002356389,
-      "bias": 0.00539889382009278,
+      "nmae": 1.028236096109333,
+      "bias": -0.14708187408093812,
       "r2": NaN
     },
     "qMT_kr_WM": {
-      "nmae": 0.3292459692870422,
-      "bias": -5.198537602170836,
+      "nmae": 0.9871751528625321,
+      "bias": -28.846023816645193,
       "r2": NaN
     }
   },
@@ -46,14 +54,7 @@
     "MESE T2",
     "mt_ratio",
     "mt_sat",
-    "mtv (k-means + coil gain)",
+    "mtv",
     "qmt_spgr SledPikeRP"
-  ],
-  "next_increments": [
-    "qmt SledPikeCW",
-    "Yarnykh/Ramani",
-    "ihMT",
-    "spin-lock",
-    "qmt_sirfse"
   ]
 }

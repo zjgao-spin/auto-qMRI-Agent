@@ -48,6 +48,34 @@ def spoiled_gre(flip_deg: float, tr: float, te: float, n_adc: int = 32) -> pp.Se
     return seq
 
 
+def spin_echo(te: float, n_adc: int = 32) -> pp.Sequence:
+    """90°–180° spin-echo block with echo at ``te`` (pypulseq → MRzero)."""
+    system = _system()
+    seq = pp.Sequence(system)
+    rf90 = _rf(np.pi / 2, system)
+    rf180 = _rf(np.pi, system)
+    half = max(te / 2, system.rf_raster_time * 2)
+    adc = pp.make_adc(
+        num_samples=n_adc,
+        duration=min(1.6e-3, te * 0.25),
+        delay=max(0, half - min(1.6e-3, te * 0.25)),
+        system=system,
+    )
+    seq.add_block(rf90)
+    seq.add_block(pp.make_delay(half))
+    seq.add_block(rf180)
+    seq.add_block(adc)
+    return seq
+
+
+def export_spin_echo(out_dir: Path, te: float) -> Path:
+    seq = spin_echo(te)
+    te_ms = int(round(te * 1000))
+    path = out_dir / f"se_mese_te{te_ms}ms.seq"
+    seq.write(str(path))
+    return path
+
+
 def export_spoiled_gre(
     out_dir: Path,
     flip_deg: float,
@@ -73,7 +101,7 @@ def build_demo_sequences(out_dir: Path) -> List[Path]:
     paths.append(export_spoiled_gre(out_dir, 20, tr=18e-3, te=4e-3, tag="t1w"))
     paths.append(export_spoiled_gre(out_dir, 6, tr=28e-3, te=4e-3, tag="mtw"))
     paths.append(export_spoiled_gre(out_dir, 6, tr=28e-3, te=4e-3, tag="mtoff"))
-    # MESE: single echo train encoded as repeated GRE blocks at increasing TE
+    # MESE: spin-echo .seq per echo time (used by MRzero isochromat_sim)
     for te_ms in (10, 20, 40, 80):
-        paths.append(export_spoiled_gre(out_dir, 90, tr=500e-3, te=te_ms * 1e-3, tag=f"mese_te{te_ms}"))
+        paths.append(export_spin_echo(out_dir, te_ms * 1e-3))
     return paths
