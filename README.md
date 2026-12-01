@@ -36,20 +36,21 @@ Committed figures come from `python scripts/run_demo.py --phantom brain --seed 4
 
 Classic and qMT map grids: [`docs/demo_outputs/maps.png`](docs/demo_outputs/maps.png), [`docs/demo_outputs/qmt_maps.png`](docs/demo_outputs/qmt_maps.png). Metrics: [`docs/demo_outputs/metrics.json`](docs/demo_outputs/metrics.json).
 
-The circular **MRzero** run (default `python scripts/run_demo.py`) is supporting CI / recovery testing; metrics are archived as [`docs/demo_outputs/circular_metrics.json`](docs/demo_outputs/circular_metrics.json) without replacing the BrainWeb hero figures.
+The circular **MRzero** run (default `python scripts/run_demo.py`) is supporting CI / recovery testing. It does not replace the BrainWeb hero figures. Its maps are kept separately: [`circular_maps.png`](docs/demo_outputs/circular_maps.png), [`circular_qmt_maps.png`](docs/demo_outputs/circular_qmt_maps.png), [`circular_metrics.json`](docs/demo_outputs/circular_metrics.json).
 
 ### BrainWeb data
 
-- Portable slice: `data/brainweb/brainweb_subj04_slice90_sub2.npz` (no full NIfTI in git).
-- Regenerate: see [`data/brainweb/README.md`](data/brainweb/README.md) and `scripts/export_brain_slice.py`.
+- Portable slice: `data/brainweb/brainweb_subj04_slice182_sub2.npz` — anatomical **axial** plane, **z = 182** on the MRzero subject-04 volume (Z superior, about 0–361 at 0.5 mm). In-plane subsample 2 only. This is a mid-axial cut (lateral ventricles and basal ganglia), not the inferior posterior-fossa slice at z=90.
+- Regenerate: see [`data/brainweb/README.md`](data/brainweb/README.md) and `scripts/export_brain_slice.py`. Full NIfTI volumes are not in git.
 - Citations: [BrainWeb](https://brainweb.bic.mni.mcgill.ca/) (Collins et al., *NeuroImage* 1998); [MRzeroCore](https://github.com/MRphysics/MRzero); [pypulseq](https://github.com/imr-framework/pypulseq).
 
 ## Pipeline (what is actually simulated)
 
 1. **Sequences** — spoiled GRE (VFA, MPM) and spin-echo MESE blocks (`auto_qmri/sequences/`).
-2. **VFA T1 + MESE T2** — MRzero `isochromat_sim(..., perfect_spoiling=True)` on **multi-TR** spoiled GRE when the phantom is small (circular); analytic fallback for `--no-mrzero` or BrainWeb slice.
-3. **MTR / MTsat** — Sled–Pike RP MPM flashes (`twopool.py`); **correlated multiplicative noise** across PDw/T1w/MTon/MToff so ratio maps stay tissue-structured under noise.
-4. **qMT F, kr** — `spgr_srp_curve` synthetic protocol + `qmt_spgr` fit. On synthetic phantoms, **R1f for qMT is taken from the design T1 map** (`1/phantom.T1`) so voxel-wise VFA bias does not collapse the MT fit; CSF voxels are fixed at F=kr=0.
+2. **VFA T1 + MESE T2** — On the circular phantom, MRzero `isochromat_sim(..., perfect_spoiling=True)` of a **multi-TR** spoiled GRE whose block lengths sum to the nominal TR (single isochromat; perfect spoiling already removes transverse magnetization), plus a spin-echo. `--phantom brain` and `--no-mrzero` use the analytic Ernst spoiled GRE and a mono-exponential SE.
+3. **MTR / MTsat** — Sled–Pike RP MPM flashes (`twopool.py`). Noise on PDw/T1w/MTon/MToff is **only partially correlated** (a shared factor plus an independent draw per contrast), so ratios do not cancel. Metrics compare the fits to **design** values of that two-pool model, not to a noiseless copy of the simulated volumes.
+4. **qMT F, kr** — `spgr_srp_curve` + `qmt_spgr`, with **R1f = 1/T1 from the VFA fit**. CSF is fitted; it is not overwritten to F=kr=0. Design R1f plus a CSF clamp exists only as `fit_qmt_spgr_map_ablation_design_r1_csf_clamp` and is not what the figures or recovery tests report.
+5. **MTV** — the number in `metrics.json` is against a **noiseless self-reference** of the same `mtv` fit. **PD** is CSF-calibrated M0 versus phantom PD normalized to CSF=1. On the MRzero path, M0 is first divided by the GRE T2 weight at the ADC (3.845 ms). A negative R² is a scale failure and is shown in the overview, not dropped. qMT exchange rate is noisier than the pool fraction.
 
 ## Fitting (`auto_qmri/qmrlab/`)
 
@@ -69,7 +70,7 @@ pip install pytest
 pytest tests/ -q
 ```
 
-`tests/test_simulation_honesty.py` checks MRzero recovery on the circular phantom, compartment contrast on MTR/qMT_F, and that independent MPM noise would fail.
+`tests/test_simulation_honesty.py` checks MRzero recovery on the circular phantom (T1 in the analytic range, tight MTV), that qMT CSF F is low **without** a clamp, and that a shared-scale self-copy of MTR does not pass the ratio gate.
 
 ## Citations
 

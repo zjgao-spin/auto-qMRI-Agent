@@ -29,7 +29,7 @@ def default_brainweb_npz() -> Path:
     if env:
         return Path(env)
     repo = Path(__file__).resolve().parents[1]
-    return repo / "data" / "brainweb" / "brainweb_subj04_slice90_sub2.npz"
+    return repo / "data" / "brainweb" / "brainweb_subj04_slice182_sub2.npz"
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,23 @@ class BrainWebSliceMeta:
     slice_idx: int
     subsample: int
     source: str
-    original_size: tuple[float, float, float]
+    original_size: tuple[float, ...]
+    plane: str = "axial"
+    axis: str = "z"
+
+
+_NPZ_META_KEYS = (
+    "slice_idx", "subsample", "source", "original_size", "plane", "axis", "display",
+)
+
+
+def _anterior_up(native_xy: np.ndarray) -> np.ndarray:
+    """(X right, Y anterior) RAS slice → rows anterior-up, columns left–right.
+
+    ``imshow`` puts row 0 at the top. Flipping Y after the transpose puts anterior
+    (high Y in the MRzero BrainWeb affine) at the top of the figure.
+    """
+    return np.flipud(np.ascontiguousarray(np.swapaxes(native_xy, 0, 1)))
 
 
 def load_brainweb_slice(npz_path: Path | None = None) -> tuple[dict[str, np.ndarray], BrainWebSliceMeta]:
@@ -45,16 +61,25 @@ def load_brainweb_slice(npz_path: Path | None = None) -> tuple[dict[str, np.ndar
     if not path.is_file():
         raise FileNotFoundError(
             f"BrainWeb slice not found: {path}. Set AUTO_QMRI_BRAIN_NPZ or place "
-            "brainweb_subj04_slice90_sub2.npz under data/brainweb/."
+            "brainweb_subj04_slice182_sub2.npz under data/brainweb/."
         )
     z = np.load(path, allow_pickle=False)
+    plane = str(z["plane"]) if "plane" in z.files else "axial"
+    axis = str(z["axis"]) if "axis" in z.files else "z"
     meta = BrainWebSliceMeta(
         slice_idx=int(z["slice_idx"]),
         subsample=int(z["subsample"]),
         source=str(z["source"]),
-        original_size=tuple(float(x) for x in z["original_size"]),
+        original_size=tuple(float(x) for x in np.atleast_1d(z["original_size"])),
+        plane=plane,
+        axis=axis,
     )
-    return {k: z[k] for k in z.files if k not in ("slice_idx", "subsample", "source", "original_size")}, meta
+    arrays = {k: z[k] for k in z.files if k not in _NPZ_META_KEYS}
+    # Stored PD channels are native (X right, Y anterior) = vol[:, :, z][::sub, ::sub].
+    display = str(z["display"]) if "display" in z.files else "native_xy"
+    if display == "native_xy":
+        arrays = {k: _anterior_up(v) if getattr(v, "ndim", 0) == 2 else v for k, v in arrays.items()}
+    return arrays, meta
 
 
 def build_digital_brain_phantom(npz_path: Path | None = None) -> BrainPhantom:

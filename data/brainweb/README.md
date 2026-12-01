@@ -9,17 +9,25 @@ or `_dB0.nii.gz`.
 
 | File | Description |
 |------|-------------|
-| `brainweb_subj04_slice90_sub2.npz` | PD channels for WM/GM/CSF; `slice_idx=90`, `subsample=2` |
+| `brainweb_subj04_slice182_sub2.npz` | PD channels for WM/GM/CSF. Axial **z=182** (superior axis, 0–361). `subsample=2` is in-plane only. |
 | `brainweb-subj04-3T.json` | BIfTI reference config for local regeneration (MRzero) |
 | `brainweb-subj04-7T.json` | Optional 7T config |
 
 ## Regenerate the `.npz` locally
 
-With the 3-D BrainWeb data installed next to the JSON (per MRzero BrainWeb docs):
+MRzero stores subject 04 as RAS+ `(X, Y, Z)` with **Z superior** (~362 slices at 0.5 mm). `PD[:, :, z]` is anatomical axial. z≈90 is an inferior cut through cerebellum / posterior fossa. A typical mid-axial section (lateral ventricles, basal ganglia, oval outline) is near **z=182**.
+
+In-plane subsample only — do not treat subsample as a Z downsample.
 
 ```bash
+# No NIfTI: MRzero downloads raw BrainWeb bytes into the cache (kept off git).
+python scripts/export_brain_slice.py --cache-dir /tmp/brainweb_cache --slice-idx 182 \
+    -o data/brainweb/brainweb_subj04_slice182_sub2.npz
+
+# Or, if you already have the 3-D NIfTI phantom next to the JSON:
 export BRAINWEB_JSON=/path/to/brainweb-subj04-3T.json
-python scripts/export_brain_slice.py -o data/brainweb/brainweb_subj04_slice90_sub2.npz
+python scripts/export_brain_slice.py --slice-idx 182 \
+    -o data/brainweb/brainweb_subj04_slice182_sub2.npz
 ```
 
 Override path at runtime: `AUTO_QMRI_BRAIN_NPZ=/path/to/slice.npz`.

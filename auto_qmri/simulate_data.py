@@ -14,7 +14,12 @@ from auto_qmri.qmrlab.spgr_sledpike import default_qmt_protocol, spgr_srp_curve
 from auto_qmri.twopool import mpm_signals, spgr_steady_mz_map
 
 
-def _add_noise(arr: np.ndarray, snr: float, mask: np.ndarray) -> np.ndarray:
+def _add_noise(
+    arr: np.ndarray,
+    snr: float,
+    mask: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
     if snr >= 1e6:
         return arr
     active = mask > 0
@@ -24,37 +29,40 @@ def _add_noise(arr: np.ndarray, snr: float, mask: np.ndarray) -> np.ndarray:
         vals = arr[active, ...].reshape(-1)
     rms = np.sqrt(np.mean(vals ** 2)) if vals.size else 0.0
     sigma = rms / snr if rms > 0 else 0.0
-    out = arr + sigma * np.random.randn(*arr.shape)
+    out = arr + sigma * rng.standard_normal(arr.shape)
     return np.maximum(out, 1e-9)
 
 
-def _add_correlated_multiplicative_noise(
+def _add_partially_correlated_noise(
     maps: Dict[str, np.ndarray],
     keys: tuple[str, ...],
     snr: float,
     mask: np.ndarray,
     rng: np.random.Generator,
+    shared_weight: float = 0.35,
 ) -> None:
-    """One Rician-like scale factor per voxel shared across MPM contrasts (stable MTR/MTsat ratios)."""
+    """Multiplicative noise with a shared part and an independent part per channel.
+
+    A single shared scale cancels in MTR = 1 - MTon/MToff and in MTsat ratios, so a
+    comparison to a noiseless copy of the same signals is not a recovery test.
+    ``shared_weight`` is the fraction of the noise std that is common; the rest is
+    drawn independently per contrast.
+    """
     if snr >= 1e6:
         return
     ny, nx = mask.shape
     active = mask > 0
-    scalars = []
+    # Relative noise of order 1/snr. An absolute addend of rms/snr on a factor
+    # that starts at 1 would make the effective SNR thousands, not ``snr``.
+    sigma = 1.0 / snr
+    shared = rng.standard_normal((ny, nx)) * (shared_weight * sigma)
+    indep_std = max(1.0 - shared_weight, 0.0) * sigma
     for k in keys:
-        arr = maps[k]
-        vals = arr[active]
-        rms = np.sqrt(np.mean(vals ** 2)) if vals.size else 0.0
-        scalars.append(rms)
-    rms0 = max(np.mean(scalars), 1e-12)
-    sigma = rms0 / snr
-    fac = np.ones((ny, nx), dtype=np.float64)
-    noise = rng.standard_normal((ny, nx)) * sigma
-    fac[active] += noise[active]
-    fac = np.maximum(fac, 0.25)
-    fac32 = fac.astype(np.float32)
-    for k in keys:
-        maps[k] = np.maximum(maps[k] * fac32, 1e-9)
+        fac = np.ones((ny, nx), dtype=np.float64)
+        indep = rng.standard_normal((ny, nx)) * indep_std
+        fac[active] += shared[active] + indep[active]
+        fac = np.maximum(fac, 0.05)
+        maps[k] = np.maximum(maps[k] * fac.astype(np.float32), 1e-9)
 
 
 def _coil_gain_field(ny: int, nx: int, rng: np.random.Generator) -> np.ndarray:
@@ -107,7 +115,7 @@ def _synthesize_mapwise(
     mton = np.zeros((ny, nx), dtype=np.float32)
     mtoff = np.zeros((ny, nx), dtype=np.float32)
     qmt = np.zeros((ny, nx, len(angles_qmt)), dtype=np.float32)
-    pd_par, t1_par, mt_par = (6.0, 28e-3), (20.0, 18e-3), (6.0, 28e-3)
+    pd_par, t1_par, mt_par = MPM_PD, MPM_T1, MPM_MT
 
     mrzero_vfa_mese = use_mrzero and ny * nx <= 4096
     if mrzero_vfa_mese:
@@ -155,13 +163,12 @@ def _synthesize_mapwise(
         t1w[sel] = phantom.PD[sel] * (t / pdv)
         mton[sel] = phantom.PD[sel] * (m_on / pdv)
         mtoff[sel] = phantom.PD[sel] * (m_off / pdv)
-        if mt_p.F > 0:
-            curve = spgr_srp_curve(
-                mt_p.F, mt_p.kr, mt_p.R1f, mt_p.R1r, mt_p.T2f, 1.3e-5, angles_qmt, offsets_qmt
-            )
-            qmt[sel, :] = phantom.PD[sel, None] * curve
-        else:
-            qmt[sel, :] = phantom.PD[sel, None]
+        # F=0 (CSF) still goes through the Sled–Pike curve. A flat PD fill does not
+        # match that forward model, and the fit then sits on the F upper bound.
+        curve = spgr_srp_curve(
+            mt_p.F, mt_p.kr, mt_p.R1f, mt_p.R1r, mt_p.T2f, 1.3e-5, angles_qmt, offsets_qmt
+        )
+        qmt[sel, :] = phantom.PD[sel, None] * curve
 
     coil3 = coil[..., np.newaxis]
     vfa *= coil3
@@ -172,14 +179,14 @@ def _synthesize_mapwise(
     for i in range(qmt.shape[2]):
         qmt[..., i] *= coil
 
-    vfa = _add_noise(vfa, snr, mask)
-    mese = _add_noise(mese, snr, mask)
+    vfa = _add_noise(vfa, snr, mask, rng)
+    mese = _add_noise(mese, snr, mask, rng)
     mpm_noise = {"PDw": pdw, "T1w": t1w, "MTon": mton, "MToff": mtoff}
-    _add_correlated_multiplicative_noise(
+    _add_partially_correlated_noise(
         mpm_noise, ("PDw", "T1w", "MTon", "MToff"), snr, mask, rng
     )
     pdw, t1w, mton, mtoff = mpm_noise["PDw"], mpm_noise["T1w"], mpm_noise["MTon"], mpm_noise["MToff"]
-    qmt = _add_noise(qmt, snr, mask)
+    qmt = _add_noise(qmt, snr, mask, rng)
 
     return {
         "VFA": vfa,
@@ -197,7 +204,7 @@ def _synthesize_mapwise(
             "vfa_t2_backend": "mrzero_isochromat" if mrzero_vfa_mese else "analytic_spgr_and_se",
             "mtr_mtsat_backend": "sledpike_rp_gre_flash",
             "qmt_backend": "spgr_srp_curve",
-            "mpm_noise": "correlated_multiplicative",
+            "mpm_noise": "partially_correlated",
         },
     }
 
@@ -214,3 +221,46 @@ def synthesize(
     if phantom.ny * phantom.nx > 4096:
         use_mrzero = False
     return _synthesize_mapwise(phantom, seq_dir, snr, use_mrzero, rng)
+
+
+# MPM flashes used by synthesis and by the design MTR/MTsat reference.
+MPM_PD = (6.0, 28e-3)
+MPM_T1 = (20.0, 18e-3)
+MPM_MT = (6.0, 28e-3)
+
+
+def design_mtr_mtsat(phantom: BrainPhantom) -> tuple[np.ndarray, np.ndarray]:
+    """MTR and MTsat predicted from compartment two-pool parameters.
+
+    This is not a second ``synthesize`` + fit of a noiseless copy of the volumes.
+    Coil and noise are absent; ratios below are the design values of the forward model.
+    """
+    from auto_qmri.qmrlab.mt_ratio import fit_mtr
+    from auto_qmri.qmrlab.mt_sat import fit_mtsat
+
+    ny, nx = phantom.ny, phantom.nx
+    pdw = np.zeros((ny, nx), dtype=np.float32)
+    t1w = np.zeros((ny, nx), dtype=np.float32)
+    mton = np.zeros((ny, nx), dtype=np.float32)
+    mtoff = np.zeros((ny, nx), dtype=np.float32)
+    for lab in (1, 2, 3):
+        sel = phantom.labels == lab
+        if not np.any(sel):
+            continue
+        y0, x0 = (int(v) for v in np.unravel_index(np.argmax(sel), sel.shape))
+        mt = two_pool_at_voxel(phantom, y0, x0)
+        t1v = float(np.median(phantom.T1[sel]))
+        p, t, m_on = mpm_signals(
+            t1v, 1.0, mt, MPM_PD[0], MPM_PD[1], MPM_T1[0], MPM_T1[1], MPM_MT[0], MPM_MT[1], True
+        )
+        _, _, m_off = mpm_signals(
+            t1v, 1.0, mt, MPM_PD[0], MPM_PD[1], MPM_T1[0], MPM_T1[1], MPM_MT[0], MPM_MT[1], False
+        )
+        pdw[sel] = p
+        t1w[sel] = t
+        mton[sel] = m_on
+        mtoff[sel] = m_off
+    mask = phantom.mask
+    mtr = fit_mtr(mton, mtoff, mask)
+    mtsat, _ = fit_mtsat(mton, t1w, pdw, MPM_MT, MPM_T1, MPM_PD, mask=mask)
+    return mtr, mtsat

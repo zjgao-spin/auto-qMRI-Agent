@@ -9,19 +9,25 @@ from pathlib import Path
 
 import numpy as np
 
+from auto_qmri.brainweb_phantom import load_brainweb_slice, two_pool_at_voxel
+from auto_qmri.demo_figures import plot_method_schematic, plot_sequence_waveform, schematic_box_text
+from auto_qmri.metrics import masked_stats, ratio_recovery_is_nontrivial
 from auto_qmri.phantom import build_brain_phantom
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
-from auto_qmri.qmrlab.qmt_spgr import fit_qmt_spgr_map
+from auto_qmri.qmrlab.qmt_spgr import fit_qmt_spgr_map, fit_qmt_spgr_map_ablation_design_r1_csf_clamp
+from auto_qmri.qmrlab.spgr_sledpike import default_qmt_protocol, spgr_srp_curve
 from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
-from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences
+from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences, spoiled_gre
 from auto_qmri.simulate_data import synthesize
 
 RECOVERY_THRESHOLDS = {
-    "T1": {"nmae_max": 0.22, "r2_min": 0.65},
+    # MRzero T1 must sit with the analytic fit (about 0.01–0.05), not the old ~0.20 residual.
+    "T1": {"nmae_max": 0.05, "r2_min": 0.90, "bias_abs_max": 0.08},
     "T2": {"nmae_max": 0.08, "r2_min": 0.95},
     "MTR": {"nmae_max": 0.05, "r2_min": 0.9},
     "MTsat": {"nmae_max": 0.05, "r2_min": 0.9},
-    "MTV": {"nmae_max": 0.85, "bias_abs_max": 0.2},
+    # Tightened from the loosened 0.85 cap (previous honest circular result was ~0.19).
+    "MTV": {"nmae_max": 0.12, "bias_abs_max": 0.02},
     "qMT_F_WM": {"nmae_max": 0.55},
 }
 
@@ -76,14 +82,35 @@ def test_mrzero_default_run_phantom_recovery():
     labels = phantom.labels
     mask = maps["mask"]
 
-    wm_std = float(np.std(mtr[(labels == 2) & (mask > 0)]))
-    assert wm_std < 0.15, f"MTR WM spatial std too high (checkerboard): {wm_std}"
+    wm_vals = mtr[(labels == 2) & (mask > 0)]
+    wm_std = float(np.std(wm_vals))
+    # fit_mtr is in percent. At SNR 250, WM scatter is a fraction of a point
+    # (~0.2 on a ~37 WM value). A checkerboard is many points (see the paired test).
+    assert wm_std < 1.0, f"MTR WM spatial std too high (checkerboard): {wm_std}"
     assert _mtr_compartment_contrast(mtr, labels, mask) > 0.05
+
+    assert metrics["comparisons"]["qMT"]["r1f"] == "vfa"
+    assert metrics["comparisons"]["qMT"]["csf_clamp"] is False
+    assert metrics["comparisons"]["MTR"]["reference"] == "design_twopool"
+    assert metrics["comparisons"]["MTR"]["noise"] == "partially_correlated"
+    assert metrics["comparisons"]["MTV"]["reference"] == "noiseless_self"
+    assert "noiseless self-reference" in metrics["metrics_note"]
+    for key in ("MTR", "MTsat"):
+        row = stats[key]
+        assert ratio_recovery_is_nontrivial(
+            noise_model=metrics["comparisons"][key]["noise"],
+            reference=metrics["comparisons"][key]["reference"],
+            nmae=row["nmae"],
+            r2=row["r2"],
+            nmae_max=RECOVERY_THRESHOLDS[key]["nmae_max"],
+            r2_min=RECOVERY_THRESHOLDS[key]["r2_min"],
+        ), f"{key} failed the non-trivial ratio gate: {row}"
 
     qf = maps["qMT_F"]
     wm_f = float(np.median(qf[(labels == 2) & (mask > 0)]))
     csf_f = float(np.median(qf[(labels == 3) & (mask > 0)]))
-    assert csf_f < 0.02, f"qMT F should be ~0 in CSF, got {csf_f}"
+    # No CSF clamp: a high fitted F in CSF fails this test.
+    assert csf_f < 0.02, f"qMT F should be ~0 in CSF without a clamp, got {csf_f}"
     assert wm_f > 0.08, f"qMT F should be elevated in WM, got {wm_f}"
     vent = (labels == 3) & (mask > 0)
     core = (labels == 2) & (mask > 0)
@@ -93,8 +120,115 @@ def test_mrzero_default_run_phantom_recovery():
     subprocess.run(cmd + ["--no-mrzero", "--out", str(out_ana)], check=True, cwd=root, timeout=120)
     metrics_ana = json.loads((out_ana / "metrics.json").read_text())
     assert metrics_ana["stats"]["T1"]["nmae"] < 0.05
-    assert stats["T1"]["nmae"] > metrics_ana["stats"]["T1"]["nmae"]
+    # Both paths recover T1 to about 0.01 after the TR fix. They must still differ.
     assert not np.allclose(maps["T1"], np.load(out_ana / "fitted_maps.npz")["T1"])
+
+
+def test_cancelling_shared_scale_fails_ratio_gate():
+    """Noiseless self-copy under one shared scale looks perfect and must not pass."""
+    phantom = build_brain_phantom(32, 32)
+    seq_dir = Path("/tmp/auto_qmri_cancel_mtr")
+    build_demo_sequences(seq_dir)
+    d = synthesize(phantom, seq_dir, snr=1e9, use_mrzero=False, rng=np.random.default_rng(0))
+    rng = np.random.default_rng(1)
+    scale = np.maximum(1.0 + 0.2 * rng.standard_normal(d["MTon"].shape), 0.25).astype(np.float32)
+    noisy = fit_mtr(d["MTon"] * scale, d["MToff"] * scale, phantom.mask)
+    clean = fit_mtr(d["MTon"], d["MToff"], phantom.mask)
+    stats = masked_stats(noisy, clean, phantom.mask)
+    assert stats["r2"] > 0.99
+    assert stats["nmae"] < 0.05
+    assert ratio_recovery_is_nontrivial(
+        noise_model="correlated_multiplicative",
+        reference="same_pipeline_noiseless",
+        nmae=stats["nmae"],
+        r2=stats["r2"],
+        nmae_max=0.05,
+        r2_min=0.9,
+    ) is False
+
+
+def test_qmt_csf_is_fitted_not_clamped():
+    phantom = build_brain_phantom(16, 16)
+    y, x = (int(v) for v in np.argwhere(phantom.labels == 2)[0])
+    mt = two_pool_at_voxel(phantom, y, x)
+    angles, offsets = default_qmt_protocol()
+    curve = spgr_srp_curve(mt.F, mt.kr, mt.R1f, mt.R1r, mt.T2f, 1.3e-5, angles, offsets)
+    vol = np.zeros((4, 4, curve.size), dtype=np.float32)
+    vol[1, 1] = curve
+    labels = np.zeros((4, 4), dtype=np.int8)
+    labels[1, 1] = 3  # call it CSF; the curve is still WM
+    t1 = np.full((4, 4), 1.0, dtype=np.float32)
+    mask = np.zeros((4, 4), dtype=np.float32)
+    mask[1, 1] = 1
+    fitted = fit_qmt_spgr_map(vol, t1, mask, labels=labels, clamp_csf=False, r1f_map=np.full_like(t1, mt.R1f))
+    assert fitted["F"][1, 1] > 0.08, "default fit must not zero a CSF-labeled voxel"
+    ablation = fit_qmt_spgr_map_ablation_design_r1_csf_clamp(
+        vol, t1, mask, design_r1f=np.full_like(t1, mt.R1f), labels=labels, csf_label=3,
+    )
+    assert ablation["F"][1, 1] == 0.0
+
+    y, x = (int(v) for v in np.argwhere(phantom.labels == 3)[0])
+    csf = two_pool_at_voxel(phantom, y, x)
+    csf_curve = spgr_srp_curve(csf.F, csf.kr, csf.R1f, csf.R1r, csf.T2f, 1.3e-5, angles, offsets)
+    vol[1, 1] = csf_curve
+    t1[1, 1] = 1.0 / csf.R1f
+    fitted_csf = fit_qmt_spgr_map(
+        vol, t1, mask, clamp_csf=False, r1f_map=np.full_like(t1, csf.R1f),
+    )
+    assert fitted_csf["F"][1, 1] < 0.02, fitted_csf["F"][1, 1]
+
+
+def test_mrzero_gre_matches_ernst_times_t2_weight():
+    """The single-isochromat GRE is the Ernst signal times exp(-t/T2) at the ADC."""
+    from auto_qmri.mrzero_sim import GRE_SAMPLE_TIME_S, simulate_spgr_scalar
+    from auto_qmri.twopool import spgr_steady_mz
+
+    fa, tr, t1, t2, pd = 20.0, 15e-3, 1.0, 0.08, 1.0
+    signal = simulate_spgr_scalar(fa, tr, 4e-3, pd, t1, t2)
+    ernst = pd * np.sin(np.deg2rad(fa)) * spgr_steady_mz(t1, tr, np.deg2rad(fa))
+    expected = ernst * np.exp(-GRE_SAMPLE_TIME_S / t2)
+    assert abs(signal / expected - 1.0) < 0.01
+
+
+def test_spoiled_gre_duration_matches_requested_tr():
+    n_tr = 12
+    tr = 15e-3
+    seq = spoiled_gre(20.0, tr, 4e-3, n_tr=n_tr, steady_state=True)
+    duration = float(seq.duration()[0])
+    assert abs(duration / n_tr - tr) < 2e-4, duration / n_tr
+
+
+def test_waveform_figure_contains_the_sequence():
+    import matplotlib.pyplot as plt
+
+    path = Path("/tmp/auto_qmri_waveform.png")
+    plot_sequence_waveform(path)
+    img = plt.imread(path)
+    assert img.shape[0] >= 300, img.shape
+    assert img.shape[1] >= 400, img.shape
+
+
+def test_schematic_text_matches_backend():
+    analytic = " ".join(schematic_box_text("analytic_spgr_and_se"))
+    assert "Analytic spoiled GRE" in analytic
+    assert "mono-exponential SE" in analytic
+    assert "Sled–Pike RP" in analytic
+    assert "MRzero isochromat" not in analytic
+    mrzero = " ".join(schematic_box_text("mrzero_isochromat"))
+    assert "MRzero isochromat GRE" in mrzero
+    assert "Sled–Pike RP" in mrzero
+    path = Path("/tmp/auto_qmri_schematic.png")
+    plot_method_schematic(path, vfa_t2_backend="analytic_spgr_and_se")
+    assert path.is_file() and path.stat().st_size > 5_000
+
+
+def test_brainweb_hero_slice_is_axial_z182():
+    _arrays, meta = load_brainweb_slice()
+    assert meta.plane == "axial"
+    assert meta.axis == "z"
+    assert meta.slice_idx == 182
+    assert meta.subsample == 2
+    assert meta.original_size[2] > 300  # full Z, not a downsampled stack
 
 
 def test_checkerboard_mtr_would_fail_recovery():
@@ -108,4 +242,5 @@ def test_checkerboard_mtr_would_fail_recovery():
     mtoff = d["MToff"] * (1 + 0.15 * rng.standard_normal(d["MToff"].shape)).astype(np.float32)
     mtr = fit_mtr(mton, mtoff, phantom.mask)
     wm_std = float(np.std(mtr[(phantom.labels == 2) & (phantom.mask > 0)]))
-    assert wm_std > 0.3
+    # Percent MTR. This must stay above the recovery cap (1 point), not a smooth map.
+    assert wm_std > 2.0, wm_std

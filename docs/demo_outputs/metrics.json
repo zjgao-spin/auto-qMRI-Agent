@@ -5,48 +5,74 @@
     "vfa_t2_backend": "analytic_spgr_and_se",
     "mtr_mtsat_backend": "sledpike_rp_gre_flash",
     "qmt_backend": "spgr_srp_curve",
-    "mpm_noise": "correlated_multiplicative"
+    "mpm_noise": "partially_correlated"
   },
-  "metrics_note": "T1/T2/PD/qMT_F/kr compare to phantom design maps; MTR/MTsat compare to noise-free MPM references from the same forward model. Internal consistency only, not independent physical validation.",
-  "stats": {
+  "comparisons": {
     "T1": {
-      "nmae": 0.011486158611949819,
-      "bias": 0.0012213665147833197,
-      "r2": 0.9897684684381372
+      "reference": "phantom_design"
     },
     "T2": {
-      "nmae": 0.01315928803014989,
-      "bias": -6.711188823353885e-05,
-      "r2": 0.9979197927445158
+      "reference": "phantom_design"
     },
     "PD": {
-      "nmae": 0.3748034263979863,
-      "bias": 0.29905933296892684,
-      "r2": -2.36718452539748
+      "reference": "phantom_pd_csf_cal"
     },
     "MTR": {
-      "nmae": 2.4099899948408912e-06,
-      "bias": 5.4487889797211984e-08,
-      "r2": 0.9999999996863481
+      "reference": "design_twopool",
+      "noise": "partially_correlated"
     },
     "MTsat": {
-      "nmae": 3.3161122175161557e-06,
-      "bias": 1.6581137069507046e-10,
-      "r2": 0.9999999999187964
+      "reference": "design_twopool",
+      "noise": "partially_correlated"
     },
     "MTV": {
-      "nmae": 0.04847331656415441,
-      "bias": 0.001112904807618719,
-      "r2": 0.99817248840184
+      "reference": "noiseless_self"
+    },
+    "qMT": {
+      "r1f": "vfa",
+      "csf_clamp": false
+    }
+  },
+  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV is compared to a noiseless self-reference of the same mtv fit. PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT kr is less stable than F once noise is added.",
+  "stats": {
+    "T1": {
+      "nmae": 0.008988264446868463,
+      "bias": 0.0003494582238104243,
+      "r2": 0.9980393027110321
+    },
+    "T2": {
+      "nmae": 0.011019278742910614,
+      "bias": 9.290825948194134e-05,
+      "r2": 0.9903977752842671
+    },
+    "PD": {
+      "nmae": 0.038479128461252926,
+      "bias": -0.027117887828928284,
+      "r2": 0.951128743102593
+    },
+    "MTR": {
+      "nmae": 0.005900067273470969,
+      "bias": -0.0008794377960056178,
+      "r2": 0.9974650755527832
+    },
+    "MTsat": {
+      "nmae": 0.007697713365067791,
+      "bias": 1.8660261636830197e-05,
+      "r2": 0.9995591041910831
+    },
+    "MTV": {
+      "nmae": 0.009995188030331364,
+      "bias": 0.0009113571315890267,
+      "r2": 0.9986131709295378
     },
     "qMT_F_WM": {
-      "nmae": 0.4107741096732903,
-      "bias": -0.03657027696144297,
+      "nmae": 0.5101186219292076,
+      "bias": -0.005743715015601459,
       "r2": NaN
     },
     "qMT_kr_WM": {
-      "nmae": 0.4496605116191561,
-      "bias": -7.137888607031257,
+      "nmae": 0.7425873765757948,
+      "bias": -7.089130231554474,
       "r2": NaN
     }
   },
@@ -57,5 +83,16 @@
     "mt_sat",
     "mtv",
     "qmt_spgr SledPikeRP"
-  ]
+  ],
+  "brainweb_slice": {
+    "slice_idx": 182,
+    "axis": "z",
+    "plane": "axial",
+    "subsample_inplane": 2,
+    "source": "BrainWeb subject 04 via MRzeroCore load_tissue (3T densities wm=0.7, gm=0.8, csf=1). Axial plane is vol[:, :, z]; subsample is in-plane only."
+  },
+  "mtr_mtsat_nontrivial": {
+    "MTR": true,
+    "MTsat": true
+  }
 }

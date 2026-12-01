@@ -26,16 +26,22 @@ def expm2x2(m: np.ndarray) -> np.ndarray:
     )
 
 
-def compute_g_superlorentzian(offset_hz: np.ndarray, t2r: float) -> np.ndarray:
-    """Simplified bound-pool absorption lineshape (narrow super-Lorentzian)."""
+def compute_g_gaussian(offset_hz: np.ndarray, t2r: float) -> np.ndarray:
+    """Gaussian bound-pool absorption lineshape, in seconds.
+
+    Henkelman / Graham convention: ``g(Δ) = T2r/√(2π) exp(-½ (2π Δ T2r)²)``
+    with ``Δ`` in Hz. This replaces a previous lineshape whose values were ~1e-9 s
+    and produced only ~1% MTR. Not a copy of qMRLab source.
+    """
     offset_hz = np.asarray(offset_hz, dtype=np.float64)
     t2r = max(float(t2r), 1e-8)
-    g0 = t2r**2 / (t2r**2 + 4.0 * np.pi**2 * offset_hz**2)
-    return np.sqrt(np.maximum(g0, 0.0))
+    x = 2.0 * np.pi * offset_hz * t2r
+    return (t2r / np.sqrt(2.0 * np.pi)) * np.exp(-0.5 * x * x)
 
 
 def compute_wb(w1: np.ndarray, offsets: np.ndarray, t2r: float) -> np.ndarray:
-    g = compute_g_superlorentzian(offsets, t2r)
+    """Bound-pool saturation rate ``π ω₁² g(Δ)`` (rad/s, Hz)."""
+    g = compute_g_gaussian(offsets, t2r)
     return g * np.pi * np.asarray(w1, dtype=np.float64) ** 2
 
 

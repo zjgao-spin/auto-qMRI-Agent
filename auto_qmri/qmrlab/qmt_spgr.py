@@ -27,8 +27,7 @@ def _fit_voxel(
     if r1f <= 0 or not np.all(np.isfinite(data)) or np.any(data <= 0):
         return np.nan, np.nan
     r1f = float(np.clip(r1f, 0.05, 5.0))
-    m0 = float(np.max(data))
-    data_n = data / max(m0, 1e-12)
+    data = np.asarray(data, dtype=np.float64)
 
     def residual(x: np.ndarray) -> np.ndarray:
         pred = spgr_srp_curve(
@@ -36,7 +35,14 @@ def _fit_voxel(
         )
         if model == "Yarnykh":
             pred = pred ** 0.95
-        return pred - data_n
+        # Scale is a nuisance (PD × coil). Dividing by max(data) forces the brightest
+        # offset to 1, which the normalized Sled–Pike curve does not reach, and pulls F/kr
+        # onto the bounds.
+        denom = float(np.dot(pred, pred))
+        scale = float(np.dot(pred, data)) / max(denom, 1e-18)
+        if not np.isfinite(scale) or scale <= 0:
+            scale = 1e-6
+        return scale * pred - data
 
     best = None
     cost = np.inf
@@ -76,8 +82,14 @@ def fit_qmt_spgr_map(
     labels: Optional[np.ndarray] = None,
     csf_label: int = 3,
     r1f_map: Optional[np.ndarray] = None,
+    clamp_csf: bool = False,
 ) -> dict[str, np.ndarray]:
-    """``mtdata`` shape (ny, nx, nvol); fits F and kr maps."""
+    """``mtdata`` shape (ny, nx, nvol); fits F and kr.
+
+    Default R1f is ``1/t1_map`` (VFA). CSF is fitted, not overwritten.
+    ``clamp_csf=True`` is only for the labeled ablation helper below.
+    ``labels``, when given, restrict ``step>1`` inpainting to the anchor voxel's tissue.
+    """
     angles, offsets = default_qmt_protocol()
     ny, nx, _ = mtdata.shape
     f_map = np.zeros((ny, nx), dtype=np.float32)
@@ -85,8 +97,6 @@ def fit_qmt_spgr_map(
 
     if r1f_map is not None:
         r1_map = np.asarray(r1f_map, dtype=np.float32)
-    elif labels is not None:
-        r1_map = compartment_r1_map(t1_map, labels, mask)
     else:
         r1_map = 1.0 / np.maximum(t1_map.astype(np.float32), 1e-6)
 
@@ -94,20 +104,51 @@ def fit_qmt_spgr_map(
         for x in range(0, nx, step):
             if mask[y, x] <= 0:
                 continue
-            if labels is not None and labels[y, x] == csf_label:
-                f_map[y, x], kr_map[y, x] = 0.0, 0.0
-                continue
-            r1f = float(r1_map[y, x]) if r1_map[y, x] > 0 else np.nan
-            f, kr = _fit_voxel(mtdata[y, x], r1f, angles, offsets, model=model)
-            f_map[y, x], kr_map[y, x] = f, kr
-            if step > 1:
-                y1, y2 = y, min(ny, y + step)
-                x1, x2 = x, min(nx, x + step)
+            forced_csf = bool(clamp_csf and labels is not None and int(labels[y, x]) == int(csf_label))
+            if forced_csf:
+                f, kr = 0.0, 0.0
+            else:
+                r1f = float(r1_map[y, x]) if r1_map[y, x] > 0 else np.nan
+                f, kr = _fit_voxel(mtdata[y, x], r1f, angles, offsets, model=model)
+            y1, y2 = y, min(ny, y + step)
+            x1, x2 = x, min(nx, x + step)
+            if step > 1 and labels is not None:
+                region = labels[y1:y2, x1:x2] == labels[y, x]
+                block_f = f_map[y1:y2, x1:x2]
+                block_k = kr_map[y1:y2, x1:x2]
+                block_f[region] = f
+                block_k[region] = kr
+                f_map[y1:y2, x1:x2] = block_f
+                kr_map[y1:y2, x1:x2] = block_k
+            else:
                 f_map[y1:y2, x1:x2] = f
                 kr_map[y1:y2, x1:x2] = kr
 
-    if labels is not None:
-        f_map[labels == csf_label] = 0.0
-        kr_map[labels == csf_label] = 0.0
-
     return {"F": f_map, "kr": kr_map, "model": np.array(model)}
+
+
+def fit_qmt_spgr_map_ablation_design_r1_csf_clamp(
+    mtdata: np.ndarray,
+    t1_map: np.ndarray,
+    mask: np.ndarray,
+    design_r1f: np.ndarray,
+    labels: np.ndarray,
+    csf_label: int = 3,
+    step: int = 1,
+) -> dict[str, np.ndarray]:
+    """ABLATION — not used for hero maps or recovery tests.
+
+    Feeds design ``1/phantom.T1`` and forces F=kr=0 on ``csf_label``. Reported qMT
+    maps use VFA R1f and leave CSF to the fit.
+    """
+    return fit_qmt_spgr_map(
+        mtdata,
+        t1_map,
+        mask,
+        model="SledPikeRP",
+        step=step,
+        labels=labels,
+        csf_label=csf_label,
+        r1f_map=design_r1f,
+        clamp_csf=True,
+    )

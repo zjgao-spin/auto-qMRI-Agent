@@ -4,6 +4,42 @@ from __future__ import annotations
 
 import numpy as np
 
+_CANCELLING_NOISE = frozenset({
+    "correlated_multiplicative",
+    "shared_scale",
+    "cancelling",
+})
+_SELF_COPY_REFERENCE = frozenset({
+    "same_pipeline_noiseless",
+    "self_copy",
+    "noiseless_self",
+})
+_NONEMPTY_NOISE = frozenset({"independent", "partially_correlated"})
+_DESIGN_REFERENCE = frozenset({"design", "design_twopool", "other_model"})
+
+
+def ratio_recovery_is_nontrivial(
+    *,
+    noise_model: str,
+    reference: str,
+    nmae: float,
+    r2: float,
+    nmae_max: float,
+    r2_min: float,
+) -> bool:
+    """MTR/MTsat acceptance that rejects a cancelling-noise self-copy.
+
+    A shared per-voxel scale cancels in the ratios, so nmae≈0 and R²≈1 against a
+    noiseless copy of the same pipeline is not evidence the fit recovered anything.
+    """
+    if noise_model in _CANCELLING_NOISE and reference in _SELF_COPY_REFERENCE:
+        return False
+    if noise_model not in _NONEMPTY_NOISE or reference not in _DESIGN_REFERENCE:
+        return False
+    if not np.isfinite(nmae) or not np.isfinite(r2):
+        return False
+    return float(nmae) <= nmae_max and float(r2) >= r2_min
+
 
 def masked_stats(est: np.ndarray, ref: np.ndarray, mask: np.ndarray) -> dict:
     v = mask > 0

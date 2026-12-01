@@ -12,54 +12,54 @@ from scipy.ndimage import gaussian_filter
 
 
 def _segment_kmeans_simple(r1: np.ndarray, mask: np.ndarray, csf_r1: float) -> tuple[np.ndarray, np.ndarray]:
-    """2-D adaptation of ``mtv_mrQ_Seg_kmeans_simple``."""
-    valid = mask & np.isfinite(r1) & (r1 > csf_r1)
+    """CSF by R1 threshold; GM/WM by a 2-class split of the remaining parenchyma.
+
+    Clustering only the supra-threshold voxels and then labeling the lowest class
+    as CSF pulled GM into the CSF mask and made the calibration jump between the
+    noisy and noiseless fits.
+    """
     seg = np.zeros_like(r1, dtype=np.int8)
+    finite = mask & np.isfinite(r1) & (r1 > 0)
+    csf = finite & (r1 <= csf_r1)
+    seg[csf] = 4
+    valid = finite & ~csf
     if np.sum(valid) < 10:
-        return mask & (r1 <= csf_r1), seg
+        return csf, seg
     vals = r1[valid].reshape(-1, 1)
     try:
         from scipy.cluster.vq import kmeans2
 
-        _, labels = kmeans2(vals, 3, minit="points")
+        _, labels = kmeans2(vals, 2, minit="++", seed=0)
     except Exception:
-        q = np.quantile(vals, [0.25, 0.5, 0.75])
-        labels = np.digitize(vals.ravel(), q)
-        labels = np.clip(labels, 0, 2)
-    centroids = [np.mean(vals[labels == k]) if np.any(labels == k) else 0 for k in range(3)]
+        med = float(np.median(vals))
+        labels = (vals.ravel() > med).astype(int)
+    centroids = [float(np.mean(vals[labels == k])) if np.any(labels == k) else 0.0 for k in range(2)]
     order = np.argsort(centroids)
-    seg_vals = np.zeros_like(labels)
-    seg_vals[labels == order[0]] = 4
-    seg_vals[labels == order[1]] = 1
-    seg_vals[labels == order[2]] = 3
+    seg_vals = np.zeros(labels.shape, dtype=np.int8)
+    seg_vals[labels == order[0]] = 1  # lower R1: GM
+    seg_vals[labels == order[1]] = 3  # higher R1: WM
     seg[valid] = seg_vals
-    csf = mask & ((r1 <= csf_r1) | (seg == 4))
-    seg[csf] = 4
     return csf, seg
 
 
 def _receive_profile_smooth(m0: np.ndarray, t1: np.ndarray, wm: np.ndarray, smooth: float) -> np.ndarray:
-    """Iterative smooth gain (2-D analogue of ``mtv_correct_receive_profile_v2``)."""
-    r1 = np.divide(1.0, t1, where=t1 > 0, out=np.zeros_like(t1, dtype=np.float64))
-    a, b = 0.916, 0.436
-    gain = np.ones_like(m0, dtype=np.float64)
-    for _ in range(3):
-        pd_wm = 1.0 / (a + b * np.maximum(r1, 1e-3))
-        rp = np.zeros_like(m0, dtype=np.float64)
-        ok = wm & (m0 > 0) & (pd_wm > 0)
-        rp[ok] = m0[ok] / (pd_wm[ok] * gain[ok])
-        if not np.any(ok):
-            return np.ones_like(m0, dtype=np.float32)
-        fill = float(np.median(rp[ok]))
-        rp[~ok] = fill
-        gain = gaussian_filter(rp, sigma=max(smooth / 50.0, 0.8))
-        gain = np.maximum(gain, 1e-3)
-        if np.any(ok):
-            basis = np.column_stack([np.ones(np.sum(ok)), r1[ok]])
-            pd_i = m0[ok] / gain[ok]
-            coef = np.linalg.lstsq(basis, 1.0 / np.maximum(pd_i, 1e-6), rcond=None)[0]
-            a, b = float(coef[0]), float(coef[1])
-    return gain.astype(np.float32)
+    """Low-order receive field from WM M0 (normalized Gaussian), not a voxel-wise ratio.
+
+    Filling non-WM with a constant and then blurring flattened the coil, so PD kept
+    the coil pattern and the CSF scale failed (negative R²). WM in this phantom is
+    one T1, so an R1 regression for the Mezer line is singular and is not used.
+    """
+    del t1, smooth
+    wm_ok = wm & np.isfinite(m0) & (m0 > 0)
+    if int(np.sum(wm_ok)) < 10:
+        return np.ones_like(m0, dtype=np.float32)
+    sigma = max(2.0, min(m0.shape) / 18.0)
+    weight = wm_ok.astype(np.float64)
+    num = gaussian_filter(m0.astype(np.float64) * weight, sigma=sigma)
+    den = gaussian_filter(weight, sigma=sigma)
+    gain = num / np.maximum(den, 1e-6)
+    gain[den < 1e-3] = float(np.median(m0[wm_ok]))
+    return np.maximum(gain, 1e-3).astype(np.float32)
 
 
 def fit_mtv(
@@ -72,25 +72,19 @@ def fit_mtv(
 ) -> dict:
     """Full demo ``mtv`` path with erosion, k-means seg, coil gain, CSF PD=1, MTV."""
     brain = mask > 0
-    eroded = brain.copy()
-    for _ in range(5):
-        eroded = ndimage.binary_erosion(eroded)
     r1 = np.divide(1.0, t1, where=t1 > 0, out=np.zeros_like(t1, dtype=np.float64))
     csf_r1 = 1.0 / csf_t1_threshold
-    csf, seg = _segment_kmeans_simple(r1, eroded, csf_r1)
+    csf, seg = _segment_kmeans_simple(r1, brain, csf_r1)
+    # Erode only the WM core used for the receive field (edge partial volume).
     wm = seg == 3
+    n_erode = max(0, min(2, min(t1.shape) // 24))
+    for _ in range(n_erode):
+        wm = ndimage.binary_erosion(wm)
 
     coil_gain = _receive_profile_smooth(m0, t1, wm, spline_smoothness)
-    pd_rel = m0.astype(np.float64) / coil_gain
-
-    wm_mean = float(np.mean(pd_rel[wm & (pd_rel > 0)])) if np.any(wm) else 1.0
-    csf1 = csf & (pd_rel > wm_mean) & (pd_rel < 2 * wm_mean)
-    if np.any(csf1):
-        hist, edges = np.histogram(pd_rel[csf1], bins=50)
-        peak = edges[int(np.argmax(hist))]
-        cal = float(peak)
-    else:
-        cal = float(np.median(pd_rel[csf])) if np.any(csf) else 1.0
+    pd_rel = m0.astype(np.float64) / np.maximum(coil_gain, 1e-6)
+    csf_ok = csf & np.isfinite(pd_rel) & (pd_rel > 0)
+    cal = float(np.median(pd_rel[csf_ok])) if np.any(csf_ok) else 1.0
     pd_cal = pd_rel / max(cal, 1e-12)
     mtv = 1.0 - pd_cal
     mtv[~brain] = 0

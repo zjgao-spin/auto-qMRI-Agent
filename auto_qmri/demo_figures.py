@@ -14,38 +14,67 @@ from auto_qmri.sequences.pypulseq_protocols import spoiled_gre
 
 
 def plot_sequence_waveform(out_path: Path) -> None:
-    """pypulseq spoiled-GRE example (VFA TR 15 ms)."""
-    seq = spoiled_gre(20.0, 15e-3, 4e-3, n_adc=64)
+    """pypulseq spoiled-GRE example (VFA TR 15 ms).
+
+    ``seq.plot`` opens its own figure (and ``clear=True`` wipes others). The previous
+    helper saved a figure created *before* ``plot``, which was only a title bar.
+    """
+    seq = spoiled_gre(20.0, 15e-3, 4e-3, n_adc=64, n_tr=4, steady_state=True)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig = plt.figure(figsize=(10, 4))
-    try:
-        seq.plot(plot_now=False, clear=True, stacked=True)
-    except TypeError:
-        seq.plot(plot_now=False, clear=True)
+    plt.close("all")
+    drawn = seq.plot(plot_now=False, clear=True, stacked=True)
+    fig = drawn.fig1
+    fig.set_size_inches(11, 7)
     fig.suptitle("Spoiled GRE (pypulseq → Pulseq .seq)", fontsize=11)
+    fig.tight_layout()
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
 
 
-def plot_method_schematic(out_path: Path) -> None:
+def schematic_box_text(vfa_t2_backend: str) -> list[str]:
+    """Labels drawn for one forward-model backend. Hero BrainWeb is analytic."""
+    if vfa_t2_backend == "analytic_spgr_and_se":
+        forward = "Analytic spoiled GRE\n+ mono-exponential SE\n+ Sled–Pike RP MT"
+        title = "Pipeline: analytic spoiled GRE + mono-exponential SE; Sled–Pike RP for MT"
+    elif vfa_t2_backend == "mrzero_isochromat":
+        forward = "MRzero isochromat GRE\n+ spin-echo\n+ Sled–Pike RP MT"
+        title = "Pipeline: MRzero isochromat spoiled GRE + spin-echo; Sled–Pike RP for MT"
+    else:
+        raise ValueError(f"Unknown VFA/T2 backend: {vfa_t2_backend}")
+    return [
+        "pypulseq\nsequence design",
+        forward,
+        "Synthetic\ncontrast volumes",
+        "qMRLab-style\nfitting\n(vfa_t1, MESE, mtv,\nqmt_spgr)",
+        title,
+    ]
+
+
+def plot_method_schematic(out_path: Path, vfa_t2_backend: str = "analytic_spgr_and_se") -> None:
+    labels = schematic_box_text(vfa_t2_backend)
+    title = labels[-1]
+    texts = labels[:-1]
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig, ax = plt.subplots(figsize=(10, 2.8))
-    ax.set_xlim(0, 10)
+    fig, ax = plt.subplots(figsize=(11, 3.0))
+    ax.set_xlim(0, 11)
     ax.set_ylim(0, 3)
     ax.axis("off")
-    boxes = [
-        (0.3, 1.2, "pypulseq\nsequence design", "#4C72B0"),
-        (3.1, 1.2, "MRzero\nisochromat GRE\n+ map-wise two-pool MT", "#55A868"),
-        (6.0, 1.2, "Synthetic\ncontrast volumes", "#C44E52"),
-        (8.3, 1.2, "qMRLab-style\nfitting\n(vfa_t1, MESE, mtv,\nqmt_spgr, …)", "#8172B2"),
-    ]
+    colors = ["#4C72B0", "#55A868", "#C44E52", "#8172B2"]
+    xs = [0.25, 3.0, 5.85, 8.45]
+    boxes = [(x, 1.05, text, color) for x, text, color in zip(xs, texts, colors)]
     for i, (x, y, text, color) in enumerate(boxes):
-        ax.add_patch(mpatches.FancyBboxPatch((x, y), 1.8, 1.2, boxstyle="round", fc=color, alpha=0.25, ec=color))
-        ax.text(x + 0.9, y + 0.6, text, ha="center", va="center", fontsize=9)
+        ax.add_patch(mpatches.FancyBboxPatch(
+            (x, y), 2.2, 1.45, boxstyle="round,pad=0.04", fc=color, alpha=0.25, ec=color,
+        ))
+        ax.text(x + 1.1, y + 0.72, text, ha="center", va="center", fontsize=8)
         if i < len(boxes) - 1:
-            ax.annotate("", xy=(boxes[i + 1][0] - 0.1, y + 0.6), xytext=(x + 1.9, y + 0.6),
-                        arrowprops=dict(arrowstyle="->", lw=1.5))
-    ax.set_title("Pipeline (digital BrainWeb slice phantom)", fontsize=11)
+            ax.annotate(
+                "",
+                xy=(boxes[i + 1][0] - 0.08, y + 0.72),
+                xytext=(x + 2.28, y + 0.72),
+                arrowprops=dict(arrowstyle="->", lw=1.5),
+            )
+    ax.set_title(title, fontsize=10)
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
 
@@ -57,6 +86,7 @@ def plot_demo_overview(
     metrics_path: Path,
     result_maps: dict[str, np.ndarray],
     mask: np.ndarray,
+    slice_label: str = "BrainWeb subj04 axial",
 ) -> None:
     """Single figure: waveform + schematic + metrics + representative maps."""
     from matplotlib.image import imread
@@ -80,10 +110,16 @@ def plot_demo_overview(
     ax2 = fig.add_subplot(gs[0, 2])
     ax2.axis("off")
     lines = ["3) Metrics (masked)", ""]
-    for key in ["T1", "T2", "MTR", "MTsat", "MTV", "qMT_F_WM", "qMT_kr_WM"]:
-        if key in stats:
-            s = stats[key]
-            lines.append(f"{key}: NMAE={s.get('nmae', float('nan')):.3f}  R²={s.get('r2', float('nan')):.3f}")
+    for key in ["T1", "T2", "PD", "MTR", "MTsat", "MTV", "qMT_F_WM", "qMT_kr_WM"]:
+        if key not in stats:
+            continue
+        s = stats[key]
+        nmae = s.get("nmae", float("nan"))
+        r2 = s.get("r2", float("nan"))
+        line = f"{key}: NMAE={nmae:.3f}  R²={r2:.3f}"
+        if key == "PD" and isinstance(r2, (int, float)) and r2 < 0:
+            line += "  CSF-cal SCALE FAILURE"
+        lines.append(line)
     ax2.text(0.02, 0.98, "\n".join(lines), va="top", family="monospace", fontsize=8)
     ax2.set_title("Results summary", fontsize=10)
 
@@ -102,7 +138,7 @@ def plot_demo_overview(
         ax.set_title(title, fontsize=9)
         ax.axis("off")
 
-    fig.suptitle("Digital brain qMRI demo (BrainWeb subj04 slice 90, subsample 2)", fontsize=12)
+    fig.suptitle(f"Digital brain qMRI demo ({slice_label})", fontsize=12)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)

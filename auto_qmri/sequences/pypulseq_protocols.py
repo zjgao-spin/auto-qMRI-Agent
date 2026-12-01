@@ -68,27 +68,39 @@ def spoiled_gre(
 
     gx_spoil = pp.make_trapezoid(channel="x", area=800, duration=3.4e-3, system=system)
     gz_spoil = pp.make_trapezoid(channel="z", area=800, duration=3.4e-3, system=system)
-    spoil_d = max(pp.calc_duration(gx_spoil), pp.calc_duration(gz_spoil))
+    spoil_dur = float(pp.calc_duration(gx_spoil, gz_spoil))
     adc_dur = 0.2e-3
+    raster = float(system.grad_raster_time)
 
     reps = max(1, int(n_tr)) if steady_state else 1
     for _ in range(reps):
         rf = rf_fn(fa, system)
+        # ADC delay stays 0. A delay *inside* the ADC block used to be omitted from the
+        # TR budget, so the played TR was ~19 ms while VFA fitting assumed 15 ms and T1
+        # came out short by that ratio.
         adc = pp.make_adc(
             num_samples=n_adc,
             duration=adc_dur,
-            delay=max(te - adc_dur, system.grad_raster_time),
+            delay=system.adc_dead_time,
             system=system,
         )
-        rf_dur = pp.calc_duration(rf)
-        pre_te = max(te - adc_dur - rf_dur * 0.1, system.grad_raster_time)
-        used = rf_dur + pre_te + adc_dur + spoil_d
-        tr_remain = max(tr - used, system.grad_raster_time)
+        rf_dur = float(pp.calc_duration(rf))
+        adc_block = float(pp.calc_duration(adc))
+        pre = max(float(te) - rf_dur, raster)
+        pre = round(pre / raster) * raster
+        fixed = rf_dur + pre + adc_block + spoil_dur
+        remain = float(tr) - fixed
+        if remain < raster:
+            raise ValueError(
+                f"TR {tr * 1e3:.2f} ms is shorter than the spoiled-GRE blocks ({fixed * 1e3:.2f} ms)."
+            )
+        remain = np.floor(remain / raster) * raster
+        remain = max(float(remain), raster)
         seq.add_block(rf)
-        seq.add_block(pp.make_delay(pre_te))
+        seq.add_block(pp.make_delay(pre))
         seq.add_block(adc)
         seq.add_block(gx_spoil, gz_spoil)
-        seq.add_block(pp.make_delay(tr_remain))
+        seq.add_block(pp.make_delay(float(remain)))
     return seq
 
 
