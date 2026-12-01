@@ -18,5 +18,8 @@ def masked_stats(est: np.ndarray, ref: np.ndarray, mask: np.ndarray) -> dict:
     nmae = float(np.mean(np.abs(e - r)) / denom) if denom > 1e-12 else float(np.mean(np.abs(e - r)))
     ss_res = float(np.sum((e - r) ** 2))
     ss_tot = float(np.sum((r - np.mean(r)) ** 2))
-    r2 = 1 - ss_res / ss_tot if ss_tot > 0 else np.nan
+    if ss_tot <= 1e-20:
+        r2 = 1.0 if ss_res <= 1e-20 else np.nan
+    else:
+        r2 = 1 - ss_res / ss_tot
     return {"nmae": nmae, "bias": bias, "r2": r2}

@@ -19,7 +19,8 @@ Outputs under `output/`:
 | `output/sequences/*.seq` | Pulseq files from **pypulseq** |
 | `output/fitted_maps.npz` | T1, T2, PD, MTR, MTsat, MTV |
 | `output/figures/maps.png` | Ground truth vs fit |
-| `output/metrics.json` | NMAE / bias / R² |
+| `output/metrics.json` | NMAE / bias / R² (classic maps + qMT **F/kr on WM**) |
+| `output/figures/qmt_maps.png` | qMT and coil-gain comparison |
 
 Use `--no-mrzero` for a fast smoke test (~1 s). The default path runs **MRzero** `isochromat_sim` on each tissue compartment (CPU-friendly; ~1–2 min).
 
@@ -37,7 +38,8 @@ Use `--no-mrzero` for a fast smoke test (~1 s). The default path runs **MRzero**
 | T2 | MESE log-fit | classic multi-echo SE |
 | MTR | `mt_ratio` | semi-quantitative MTR |
 | MTsat | `mt_sat` / `MTSAT_exec` | Helms et al., MRM 2008 |
-| MTV | `mtv` (simplified) | Mezer et al., Nat Med 2013; full k-means + spline B1− deferred |
+| MTV | `mtv` | Mezer et al., Nat Med 2013 (k-means seg + smoothed receive profile) |
+| qMT F, kr | `qmt_spgr` (SledPikeRP) | Sled & Pike, MRM 2001; qMRLab `SPGR_Srp_fun` |
 
 ## Phantom parameters
 
@@ -60,10 +62,16 @@ pytest tests/ -q
 - MRzeroCore: [github.com/MRphysics/MRzero](https://github.com/MRphysics/MRzero)
 - pypulseq: [github.com/imr-framework/pypulseq](https://github.com/imr-framework/pypulseq)
 
-## Next increments (not in this demo)
+## Increment 2 (this branch)
 
-- Full `qmt_spgr` (SledPikeRP/CW, Yarnykh, Ramani) voxel fitting
-- Full `mtv` segmentation + spline receive profile (`mtv_mrQ_Seg_kmeans_simple`)
+- **`qmt_spgr`** voxel fitting (SledPikeRP) on a 6-point protocol from qMRLab defaults; synthetic qMT data from the same Sled–Pike forward model.
+- **`mtv`** with erosion, k-means-style segmentation, Gaussian-smoothed coil gain, CSF PD=1 calibration.
+
+Optional flags: `--qmt-step 2` (default) speeds fitting; `--no-mrzero` for CI.
+
+## Next increments
+
+- SledPikeCW, Yarnykh, Ramani; full spline `mtv_fit3dsplinemodel`
 - `qmt_sirfse` / `qmt_bssfp`, ihMT, spin-lock
 
 ## License
