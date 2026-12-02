@@ -4,7 +4,7 @@
   "phantom": "brain",
   "qmt_step": 1,
   "scratch_command": "python scripts/run_demo.py --phantom brain --seed 42 --out /tmp/aqmri-fitting-src --qmt-step 1",
-  "metrics_stats_match_official": true,
+  "metrics_stats_match_official": false,
   "grid": {
     "ny": 217,
     "nx": 181,
@@ -47,7 +47,45 @@
   },
   "any_overlap": false,
   "roi_rule": "On each tissue's winner-take-all mask (build_digital_brain_phantom labels, threshold 0.01, WM then GM then CSF, intersected with the seed-42 fitted mask), take the distance-transform maximum. Ties are broken by the lexicographic maximum of (distance, row, column). Center a disk of target radius 4 ((dr)^2+(dc)^2 <= 16, axis-aligned diameter 9) on that point, then clip the disk to that tissue mask. Locked centers and counts: WM (67, 111) n=49, GM (57, 45) n=49, CSF (91, 85) n=49. No overlap.",
-  "curve_rule": "Curves and tabulated ROI fits use the mean signal of each ROI, then the same closed-form T1/T2/MTR/MTsat and Sled\u2013Pike qMT (_fit_voxel, R1f = 1 / that ROI's VFA T1, R1r fixed equal to that R1f) on that mean curve. They are not the arithmetic mean of voxel-level fitted maps.",
+  "curve_rule": "Curves and tabulated ROI fits use the mean non-exchanging multi-compartment signal of each ROI (from contrasts.npz of this scratch run), then the same closed-form T1/T2/MTR/MTsat and Sled\u2013Pike qMT (_fit_voxel, R1f = 1 / that ROI's VFA T1, R1r fixed equal to that R1f) on that mean curve. They are not the arithmetic mean of voxel-level fitted maps.",
+  "roi_compartment_counts": {
+    "WM": {
+      "center_row": 67,
+      "center_col": 111,
+      "voxel_count": 49,
+      "distance_transform_at_center": 14.0,
+      "target_radius_voxels": 4.0,
+      "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask",
+      "compartments": {
+        "single_compartment_voxels": 44,
+        "mixed_voxels": 5
+      }
+    },
+    "GM": {
+      "center_row": 57,
+      "center_col": 45,
+      "voxel_count": 49,
+      "distance_transform_at_center": 5.0,
+      "target_radius_voxels": 4.0,
+      "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask",
+      "compartments": {
+        "single_compartment_voxels": 4,
+        "mixed_voxels": 45
+      }
+    },
+    "CSF": {
+      "center_row": 91,
+      "center_col": 85,
+      "voxel_count": 49,
+      "distance_transform_at_center": 6.0,
+      "target_radius_voxels": 4.0,
+      "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask",
+      "compartments": {
+        "single_compartment_voxels": 49,
+        "mixed_voxels": 0
+      }
+    }
+  },
   "roi_mean_fits": {
     "WM": {
       "center": [
@@ -55,14 +93,14 @@
         111
       ],
       "voxel_count": 49,
-      "T1_s": 1.1114999055862427,
-      "T2_s": 0.07150646959265158,
-      "M0": 0.6529325246810913,
-      "MTR": 37.13964080810547,
-      "MTsat": 1.8160794973373413,
-      "qMT_F": 0.14782861846738962,
-      "qMT_kr_per_s": 25.584141399152326,
-      "qMT_R1f_from_VFA": 0.8996851866330714,
+      "T1_s": 1.1120697259902954,
+      "T2_s": 0.07155138352049988,
+      "M0": 0.6528752446174622,
+      "MTR": 37.090702056884766,
+      "MTsat": 1.8114594221115112,
+      "qMT_F": 0.147671074750418,
+      "qMT_kr_per_s": 25.173537988633324,
+      "qMT_R1f_from_VFA": 0.8992241912794653,
       "design": {
         "T1": 1.1111111640930176,
         "T2": 0.0714285746216774,
@@ -76,14 +114,14 @@
         45
       ],
       "voxel_count": 49,
-      "T1_s": 1.6687729358673096,
-      "T2_s": 0.1001613962312772,
-      "M0": 0.6967913508415222,
-      "MTR": 26.908689498901367,
-      "MTsat": 0.8333926796913147,
-      "qMT_F": 0.06655254298460737,
-      "qMT_kr_per_s": 17.17793505282616,
-      "qMT_R1f_from_VFA": 0.5992427001341983,
+      "T1_s": 1.7165557146072388,
+      "T2_s": 0.1066304973569138,
+      "M0": 0.689232587814331,
+      "MTR": 24.984874725341797,
+      "MTsat": 0.736204981803894,
+      "qMT_F": 0.06693810538967712,
+      "qMT_kr_per_s": 11.093928949436796,
+      "qMT_R1f_from_VFA": 0.5825619241428512,
       "design": {
         "T1": 1.6666666269302368,
         "T2": 0.10000000149011612,
@@ -97,14 +135,14 @@
         85
       ],
       "voxel_count": 49,
-      "T1_s": 3.9960241317749023,
-      "T2_s": 0.33305095683261954,
-      "M0": 1.1163254976272583,
+      "T1_s": 3.9962964057922363,
+      "T2_s": 0.3330419445511734,
+      "M0": 1.116369605064392,
       "MTR": 0.011565756052732468,
       "MTsat": 0.0002202776522608474,
-      "qMT_F": 0.0008303048066286287,
-      "qMT_kr_per_s": 0.1596841530270101,
-      "qMT_R1f_from_VFA": 0.25024873900244266,
+      "qMT_F": 0.0008466047069900877,
+      "qMT_kr_per_s": 0.1600319542892484,
+      "qMT_R1f_from_VFA": 0.2502316891586417,
       "design": {
         "T1": 4.0,
         "T2": 0.3333333432674408,
@@ -113,31 +151,31 @@
       }
     }
   },
-  "csf_honesty": "At the CSF ROI (mean of 49 mask voxels, center row 91, col 85), fitted F is 0.00083, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0).",
+  "csf_honesty": "At the CSF ROI (mean of 49 mask voxels, center row 91, col 85), fitted F is 0.00085, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design kr 0 /s).",
   "display_windows": {
     "VFA": [
       0.0,
-      0.05748734557610119
+      0.0477803195153408
     ],
     "MESE": [
       0.0,
-      0.9664015971958677
+      0.9664191214987479
     ],
     "PDw": [
       0.0,
-      0.08339413814246655
+      0.06538775563240051
     ],
     "T1w": [
       0.0,
-      0.05637572892010212
+      0.049007123336195946
     ],
     "MTon": [
       0.0,
-      0.0653461180627346
+      0.0653566587716341
     ],
     "MToff": [
       0.0,
-      0.08348091505467892
+      0.06536532007157803
     ],
     "PD_outline": [
       0.0,
@@ -145,51 +183,67 @@
     ],
     "T1": [
       0.0,
-      4.09455132484436
+      4.087926149368286
     ],
     "T2": [
       0.0,
-      0.3405032530426979
+      0.34076739847660065
     ],
     "PD": [
       0.0,
-      1.0248770713806152
+      1.0327240824699402
     ],
     "MTR": [
       -0.4777711555361748,
-      37.5859489440918
+      37.49405765533447
     ],
     "MTsat": [
       -0.005813881987705827,
-      1.8452364802360535
+      1.8386000096797943
     ],
     "MTV": [
       0.0,
-      0.4436801001429558
+      0.45168665796518326
     ],
     "qMT_F": [
       0.0,
-      0.2449982985854149
+      0.5
     ],
     "qMT_kr": [
       0.0,
-      30.554221153259277
+      30.090203285217285
+    ],
+    "T1_truth": [
+      0.0,
+      4.0
+    ],
+    "T2_truth": [
+      0.0,
+      0.3333333432674408
+    ],
+    "qMT_F_truth": [
+      0.0,
+      0.15000000596046448
+    ],
+    "qMT_kr_truth": [
+      0.0,
+      25.0
     ],
     "T1_err": [
-      -2.9255332946777344,
-      2.9255332946777344
+      -0.14895899772644045,
+      0.14895899772644045
     ],
     "T2_err": [
-      -0.7895917892456055,
-      0.7895917892456055
+      -0.012419182360172277,
+      0.012419182360172277
     ],
     "F_err": [
-      -0.49999597668647766,
-      0.49999597668647766
+      -0.06,
+      0.06
     ],
     "kr_err": [
-      -45.0,
-      45.0
+      -10.0,
+      10.0
     ]
   },
   "window_rule": "One fixed window per map, taken from the finished array (1st\u201399th percentile for MTR/MTsat, 0-to-99th otherwise). Contrast families share one window. Frames are not autoscaled. Slices are nearest-neighbour, with no smoothing, denoising, or interpolation to look in-vivo.",
@@ -205,17 +259,17 @@
         "kr": 25.0
       },
       "fit": {
-        "T1": 1.1114999055862427,
-        "T2": 0.07150646959265158,
-        "M0": 0.6529325246810913,
-        "MTR": 37.13964080810547,
-        "MTsat": 1.8160794973373413,
-        "F": 0.14782861846738962,
-        "kr": 25.584141399152326
+        "T1": 1.1120697259902954,
+        "T2": 0.07155138352049988,
+        "M0": 0.6528752446174622,
+        "MTR": 37.090702056884766,
+        "MTsat": 1.8114594221115112,
+        "F": 0.147671074750418,
+        "kr": 25.173537988633324
       },
-      "vfa_rmse": 7.652406970614869e-07,
-      "mese_rmse": 0.00029805117688718694,
-      "qmt_rmse": 0.0004449916083228464
+      "vfa_rmse": 9.154221401299672e-07,
+      "mese_rmse": 0.0003081615717450504,
+      "qmt_rmse": 0.0015998502042235694
     },
     "GM": {
       "center_row": 57,
@@ -228,17 +282,17 @@
         "kr": 16.0
       },
       "fit": {
-        "T1": 1.6687729358673096,
-        "T2": 0.1001613962312772,
-        "M0": 0.6967913508415222,
-        "MTR": 26.908689498901367,
-        "MTsat": 0.8333926796913147,
-        "F": 0.06655254298460737,
-        "kr": 17.17793505282616
+        "T1": 1.7165557146072388,
+        "T2": 0.1066304973569138,
+        "M0": 0.689232587814331,
+        "MTR": 24.984874725341797,
+        "MTsat": 0.736204981803894,
+        "F": 0.06693810538967712,
+        "kr": 11.093928949436796
       },
-      "vfa_rmse": 3.079786235000933e-05,
-      "mese_rmse": 0.00016093441608262568,
-      "qmt_rmse": 0.0005745993537735605
+      "vfa_rmse": 1.9774342978730087e-05,
+      "mese_rmse": 0.0005429460169068724,
+      "qmt_rmse": 0.029919134465660285
     },
     "CSF": {
       "center_row": 91,
@@ -251,17 +305,17 @@
         "kr": 0.0
       },
       "fit": {
-        "T1": 3.9960241317749023,
-        "T2": 0.33305095683261954,
-        "M0": 1.1163254976272583,
+        "T1": 3.9962964057922363,
+        "T2": 0.3330419445511734,
+        "M0": 1.116369605064392,
         "MTR": 0.011565756052732468,
         "MTsat": 0.0002202776522608474,
-        "F": 0.0008303048066286287,
-        "kr": 0.1596841530270101
+        "F": 0.0008466047069900877,
+        "kr": 0.1600319542892484
       },
-      "vfa_rmse": 7.90203792208046e-06,
-      "mese_rmse": 5.080697956040328e-05,
-      "qmt_rmse": 0.00046562517238595366
+      "vfa_rmse": 7.360678084685748e-06,
+      "mese_rmse": 5.242967447741761e-05,
+      "qmt_rmse": 0.0004809610404631122
     }
   },
   "residual_note": "Residuals of the ROI-mean curves against the mean-curve fits are recorded for reviewers. When CSF F is near the lower bound, kr is weakly determined.",
@@ -275,15 +329,16 @@
   "outputs": {
     "fitting_walkthrough.gif": "fitting_walkthrough.gif",
     "fitting_walkthrough_keyframes.png": "fitting_walkthrough_keyframes.png",
-    "fitting_walkthrough_meta.json": "fitting_walkthrough_meta.json",
-    "fitting_walkthrough.mp4": "fitting_walkthrough.mp4"
+    "fitting_walkthrough_meta.json": "fitting_walkthrough_meta.json"
   },
   "script": "scripts/make_fitting_walkthrough.py",
   "command_argv": [
     "scripts/make_fitting_walkthrough.py",
     "--scratch",
-    "/tmp/aqmri-fitting-src",
+    "/tmp/aqmri-pv-walkthrough-seed42",
     "--out-dir",
-    "/workspace/auto-qMRI-Agent-fitting-notes/walkthrough-roi-official"
+    "/tmp/aqmri-pv-walkthrough-seed42/out-v5",
+    "--isolated-candidate",
+    "--no-mp4"
   ]
 }

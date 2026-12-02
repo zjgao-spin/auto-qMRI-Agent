@@ -3,6 +3,7 @@
   "use_mrzero_vfa_t2": false,
   "synthesis": {
     "vfa_t2_backend": "analytic_spgr_and_se",
+    "brainweb_signal_model": "non_exchange_compartment_sum",
     "mtr_mtsat_backend": "sledpike_rp_gre_flash",
     "qmt_backend": "spgr_srp_curve",
     "qmt_n_preparations": 15,
@@ -22,10 +23,10 @@
   },
   "comparisons": {
     "T1": {
-      "reference": "phantom_design"
+      "reference": "literature_single_compartment"
     },
     "T2": {
-      "reference": "phantom_design"
+      "reference": "literature_single_compartment"
     },
     "PD": {
       "reference": "phantom_pd_csf_cal",
@@ -50,48 +51,67 @@
       "step": 1
     }
   },
-  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, MTV, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV uses the phantom design array (1 - PD after the CSF median is set to 1), not a noiseless self-reference of the same mtv fit. The design array and fit_mtv both call csf_pd_scale, which is that median. Mezer et al. (2013) set CSF water to 1 on ventricular CSF after partial volume is removed. The BrainWeb mask does not do that: a voxel is labeled CSF when its CSF fraction exceeds 0.01 and it is not already white or gray matter, so a low tail stays in the sample and pulls the mean below the pure-CSF mode. The median stays on the mode. That is a robustness choice for this mask, not a claim that the 2013 paper names the median. The fit finds CSF from its T1 threshold and does not read the design labels; both samples are summarized by the median. The circular disk assigns one proton density to every CSF voxel, so the median and the mean match and the choice does not move that phantom. VFA noise on the T1 and M0 that enter mtv is independent across voxels, so copying the fit onto itself is not this comparison. PD uses the same CSF-median calibration of M0, compared with phantom PD divided by the same median. Any PD or MTV bias that remains is not a mean-versus-median mismatch. The receive field is still a Gaussian smooth of white-matter M0, and MTV is still the simplified 1 - PD step. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and 17235 Hz at 142\u00b0, 426\u00b0 and 1000\u00b0. Two powers do not separate F from kr at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. The fit is voxelwise when qmt_step is 1. WM F and kr R\u00b2 stay undefined when the reference is constant inside WM and the fit is not exact. kr is still a little noisier than F. A few percent of CSF voxels can still reach the F or kr bound; WM and GM do not, and the CSF median stays near 0.",
+  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. Official nmae in stats uses single-compartment voxels only for T1, T2, MTR, MTsat, MTV, and qMT F/kr on single-channel WM, each against the original literature parameters (MTR/MTsat use the two-pool design). PD is compared to the linear PD design on the full brain mask. Mixed-voxel residuals versus winner-take-all paint are in brainweb_recovery.mixed_voxel_boundary and are boundary diagnostics, not official nmae and not a fit failure. Map error panels blank mixed voxels so cortical boundaries are not scored against WTA paint. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV uses the phantom design array (1 - PD after the CSF median is set to 1), not a noiseless self-reference of the same mtv fit. The design array and fit_mtv both call csf_pd_scale, which is that median. Mezer et al. (2013) set CSF water to 1 on ventricular CSF after partial volume is removed. The BrainWeb mask does not do that: a voxel is labeled CSF when its CSF fraction exceeds 0.01 and it is not already white or gray matter, so a low tail stays in the sample and pulls the mean below the pure-CSF mode. The median stays on the mode. That is a robustness choice for this mask, not a claim that the 2013 paper names the median. The fit finds CSF from its T1 threshold and does not read the design labels; both samples are summarized by the median. The circular disk assigns one proton density to every CSF voxel, so the median and the mean match and the choice does not move that phantom. VFA noise on the T1 and M0 that enter mtv is independent across voxels, so copying the fit onto itself is not this comparison. PD uses the same CSF-median calibration of M0, compared with phantom PD divided by the same median. Any PD or MTV bias that remains is not a mean-versus-median mismatch. The receive field is still a Gaussian smooth of white-matter M0, and MTV is still the simplified 1 - PD step. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and 17235 Hz at 142\u00b0, 426\u00b0 and 1000\u00b0. Two powers do not separate F from kr at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. The fit is voxelwise when qmt_step is 1. WM F and kr R\u00b2 stay undefined when the reference is constant inside WM and the fit is not exact. kr is still a little noisier than F. A few percent of CSF voxels can still reach the F or kr bound; WM and GM do not, and the CSF median stays near 0.",
   "stats": {
     "T1": {
-      "nmae": 0.008988264446868463,
-      "bias": 0.0003494582238104243,
-      "r2": 0.9980393027110321
+      "nmae": 0.010889879132145,
+      "bias": 0.0004220848377436808,
+      "r2": 0.9980721918029676
     },
     "T2": {
-      "nmae": 0.011019278742910614,
-      "bias": 9.290825948194134e-05,
-      "r2": 0.9903977752842671
+      "nmae": 0.013910739874258617,
+      "bias": 0.00025004889458826144,
+      "r2": 0.9856198638621904
     },
     "PD": {
-      "nmae": 0.012815744141142511,
-      "bias": 0.0070417123678681815,
-      "r2": 0.9931843393704918
+      "nmae": 0.01605334041195895,
+      "bias": 0.005195623751822315,
+      "r2": 0.9874767274432852
     },
     "MTR": {
-      "nmae": 0.005900067273470969,
-      "bias": -0.0008794377960056178,
-      "r2": 0.9974650755527832
+      "nmae": 0.005376857958355192,
+      "bias": -0.0042284249578851615,
+      "r2": 0.9959792471868233
     },
     "MTsat": {
-      "nmae": 0.007697713365067791,
-      "bias": 1.8660261636830197e-05,
-      "r2": 0.9995591041910831
+      "nmae": 0.007931930960527587,
+      "bias": -0.00010754099068429232,
+      "r2": 0.9997472875833752
     },
     "MTV": {
-      "nmae": 0.023080258277616197,
-      "bias": -0.007106256817459514,
-      "r2": 0.9885928131811781
+      "nmae": 0.03281731763003634,
+      "bias": -0.011691565159401092,
+      "r2": 0.9841993761541221
     },
     "qMT_F_WM": {
-      "nmae": 0.02330324286025014,
-      "bias": -0.0022818933082334155,
+      "nmae": 0.024183319223427518,
+      "bias": -0.002308590538955406,
       "r2": NaN
     },
     "qMT_kr_WM": {
-      "nmae": 0.05179732880635033,
-      "bias": 0.5562184710282494,
+      "nmae": 0.054350644058795756,
+      "bias": 0.5603197822778686,
       "r2": NaN
     }
+  },
+  "brainweb_recovery": {
+    "single_compartment_mask": "exactly one BrainWeb channel above 0.01",
+    "single_compartment_voxels": 7300,
+    "mixed_voxel_boundary": {
+      "n_voxels": 12576,
+      "T1_vs_wta_paint": {
+        "n_voxels": 12576,
+        "median_abs_residual": 0.07126724720001221,
+        "p95_abs_residual": 1.1630582213401794
+      },
+      "T2_vs_wta_paint": {
+        "n_voxels": 12576,
+        "median_abs_residual": 0.007016696035861969,
+        "p95_abs_residual": 0.1320956088602543
+      },
+      "note": "Mixed voxels hold a multi-compartment signal but are fitted with a single-compartment model. These residuals are against the winner-take-all paint still used for display and for locked recon paths; they are boundary diagnostics, not official recovery nmae."
+    },
+    "official_signal": "non_exchange_analytic_compartment_sum"
   },
   "qmrlab_models": [
     "vfa_t1",
