@@ -8,7 +8,7 @@ Educational digital-phantom demo of a Pulseq → simulation → qMRLab-style fit
 
 The loop is **pypulseq** sequences, a single-pool signal (MRzero on the circular disk, analytic spoiled GRE on the BrainWeb hero) plus a **Sled–Pike RP** two-pool model, and **qMRLab-style** fitting in Python. The maps are T1, T2, PD, MTR, MTsat, qMT, and MTV. Cite qMRLab. No qMRLab, hMRI, or other GPL source is copied. This repository is MIT; the MRzero-Core dependency is AGPL-3.0 (see [License](#license)).
 
-The figures in [Demo](#demo) are BrainWeb subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The circular WM / GM / CSF disk is the MRzero and recovery-test path. That disk is not a brain. The [reconstruction](#reconstruction) section is Cartesian CG-SENSE on that disk and, separately, on this same BrainWeb slice. That section is not another quantitative map. The BrainWeb recon slice is a digital phantom, not in-vivo and not a patient.
+The figures in [Demo](#demo) are BrainWeb subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The circular WM / GM / CSF disk is the MRzero recovery-test path (`isochromat_sim`). That disk is not a brain. The [reconstruction](#reconstruction) section is Cartesian CG-SENSE on that disk and, separately, on this same BrainWeb slice. That section is not another quantitative map, and it does not call MRzero. The BrainWeb recon slice is a digital phantom, not in-vivo and not a patient. The [k-space filling](#k-space-filling) section is a separate MRzero-Core phase graph on an integer stride of that processed slice. That image is on the 108×90 grid. It is a digital phantom, not in-vivo and not a patient.
 
 ## Quick start
 
@@ -19,6 +19,7 @@ python scripts/run_demo.py --phantom brain   # BrainWeb slice (README figures)
 python scripts/run_demo.py                   # circular 32×32 + MRzero VFA/T2
 python scripts/run_recon_demo.py             # Cartesian CG-SENSE on the circular disk
 python scripts/run_recon_demo.py --phantom brainweb --seed 42  # same path, BrainWeb hero slice
+python scripts/run_kspace_process.py --seed 42  # centric k-space fill; pip install pillow
 ```
 
 | Command | Phantom | VFA / MESE |
@@ -71,7 +72,7 @@ The circular **MRzero** run is supporting recovery testing. It does not replace 
 
 - **Scope.** Educational digital-phantom demo. Not a clinical diagnostic tool, and not physical, in-vivo, or scanner validation. Every number below is internal consistency on this phantom.
 - **Phantom.** Hero data are `data/brainweb/brainweb_subj04_slice182_sub2.npz` (anatomical axial, z = 182, in-plane subsample 2). `python scripts/run_demo.py` with no flag runs the circular 32×32 disk through MRzero. That path is for recovery checks. It does not replace the hero figures.
-- **Hero VFA / T2.** Analytic Ernst spoiled GRE and a mono-exponential spin echo, because the slice is too large for per-voxel MRzero. The circular path is the one that runs MRzero `isochromat_sim`.
+- **Hero VFA / T2.** Analytic Ernst spoiled GRE and a mono-exponential spin echo, because the slice is too large for per-voxel MRzero. The circular path runs MRzero `isochromat_sim`. The [k-space filling](#k-space-filling) section runs one MRzero-Core phase graph on a strided copy of the processed slice. It does not replace the hero VFA/T2 fit.
 - **What each metric is compared to.** T1, T2, PD, qMT F/kr, and MTV use phantom design maps. MTR and MTsat are scored against the two-pool design, with only partially correlated noise across contrasts. They are not a noiseless copy of the same simulated volumes. MTV is the phantom's `1 − PD` array after the shared CSF median (`csf_pd_scale`), not a noiseless rerun of `fit_mtv`. VFA noise on that fit is independent across voxels. A self-copy of the fit does not pass the MTV gate.
 - **MTsat R².** `docs/demo_outputs/metrics.json` has **0.999559**. The overview prints R² to four decimal places, so that cell reads **0.9996**. Three decimal places would have printed 1.000. The JSON is not rounded. The value is high-SNR agreement with the two-pool design, not a perfect score.
 - **qMT.** The reported fit is Sled–Pike RP `qmt_spgr`: 15 preparations (qMRLab offsets 443, 1088, 2732, 6862, 17235 Hz at 142° and 426°, plus 1000° at those offsets; pulse 10.2 ms, TR 25 ms, readout 7°). R1f is 1/T1 from the VFA fit, `clamp_csf=false`, `--qmt-step 1`. It is not a phenomenological MT-on/off scale.
@@ -88,7 +89,7 @@ This repository is a thin Python end-to-end educational demo. It is not a replac
 |------|------|------------------------|
 | [Pulseq](https://github.com/pulseq/pulseq) | Open `.seq` pulse-sequence standard | Demo sequences are written in that format. They have not been run on a scanner. |
 | [pypulseq](https://github.com/pulseq/pypulseq) | Python package for Pulseq sequence design | Used to write the `.seq` files. |
-| [MRzero-Core](https://github.com/MRsources/MRzero-Core) | Isochromat simulation of Pulseq sequences (AGPL-3.0) | Single-pool spoilt GRE and spin echo on the circular phantom. The BrainWeb hero does not use it for VFA/T2. The Cartesian CG-SENSE path does not call it either. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)). |
+| [MRzero-Core](https://github.com/MRsources/MRzero-Core) | Isochromat simulation of Pulseq sequences (AGPL-3.0) | Single-pool spoilt GRE and spin echo on the circular phantom (`isochromat_sim`). The BrainWeb hero VFA/T2 fit does not use it. The Cartesian CG-SENSE path does not call it. The [k-space filling](#k-space-filling) section does: one `compute_graph` + `execute_graph` of point isochromats on the 108×90 stride. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)). |
 | [qMRLab](https://github.com/qMRLab/qMRLab) | Quantitative MRI simulation, fitting, and protocols | Python reimplementation of a few models, including Sled–Pike RP `qmt_spgr`. Not qMRLab's qMT toolbox, and no upstream source is copied. |
 | [hMRI](https://github.com/hMRI-group/hMRI-toolbox) | SPM toolbox for MPM / MTsat | Neighboring tool. GPL-2.0 source is not copied. |
 | [QUIT](https://github.com/spinicist/QUIT) | C++ quantitative MRI tools | Neighboring tool. |
@@ -186,6 +187,40 @@ Circular disk (`auto_qmri/phantom.py`): WM follows the qMRLab `qmt_spgr` startin
 
 BrainWeb hero (`auto_qmri/brainweb_phantom.py`): WM `F=0.15`, `kr=25 s⁻¹`, `R1f=0.9 s⁻¹`, `R1r=1 s⁻¹`; GM `F=0.07`, `kr=16 s⁻¹`, `R1f=0.6 s⁻¹`, `R1r=1 s⁻¹`; CSF `F=0`, `kr=0`. The phantom MTV array is `1 − PD` after the shared CSF median. The reported MTV metric uses that array.
 
+## K-space filling
+
+This is not another quantitative map, and it is not the CG-SENSE path. It is one MRzero-Core spatial simulation of a centric Cartesian spoiled GRE on BrainWeb subject 04, mid-axial **z = 182**. The object is a digital phantom. It is not in-vivo, not a patient, not a patient-specific digital twin, and not a clinical diagnostic tool. The circular WM / GM / CSF disk is not this object. That disk is not a brain.
+
+The stored hero slice is **217×181** after in-plane subsample 2. `processed_brainweb_phantom` drops the empty trailing row and column. That is the **216×180** grid used by the BrainWeb CG-SENSE section, where the further downsample factor is 1 and the voxel is 1.0 mm. This section then keeps every second voxel of that even grid, starting at index 0. The matrix is **108×90**. Kept rows are 0, 2, …, 214. Kept columns are 0, 2, …, 178. Odd indices are not copied and are not averaged. There is no interpolation. The further downsample factor here is **2**. Voxel size on this grid is 2.0 mm. The field of view is still 216 mm × 180 mm (JSON `fov_y_m` 0.216, `fov_x_m` 0.18). The k-space and the IFFT are on this 108×90 processed grid. They are not images of the native 0.5 mm volume, and they are not images of the 217×181 stored slice. The qMRI hero figures stay on that stored slice.
+
+One voxel on this grid has proton density above 1e-6 and no GM, WM, or CSF label. The loader paints T1 only when a tissue fraction exceeds 0.01. That voxel is not an isochromat and is not given an invented T1. The simulation has **4964** point isochromats.
+
+The sequence is a non-selective 2D Cartesian spoiled GRE (flip 30°, requested TR 15 ms, quadratic RF spoiling of 117°). The played TR is 14.99 ms (JSON `0.014989999999999946`) because the TR fill is floored to the gradient raster. The echo time is 2.41 ms (JSON `0.002413999999999916`), from the RF center to the ADC sample nearest kx = 0. Phase encoding is centric: ky = 0, +1, −1, +2, … and the last imaging line is ky = −54. Readout is x (columns, left-right). Phase encode is y (rows, anterior-up). After the readout and phase-encode rewinds, an unbalanced Gx spoiler of two full readout widths is not rewound. **Gz is not played.** There is no slice selection.
+
+MRzero-Core **1.6.1** (AGPL-3.0) imports that same `.seq` (`backend="pulseq_rs"`, `exact_trajectories=True`, one on-resonance sample). The call is `compute_graph` + `execute_graph` on a `VoxelGridPhantom` of point isochromats. The RF in the `.seq` is a 200 µs block. MRzero treats that block as one instantaneous rotation and does not select a slice. Diffusion was set to 0. MRzero clamps D to 1e-6 in its 10^-3 mm^2/s units. B0 is 0. T2' is 10 s. There is no noise. Seed 42 is set on NumPy and PyTorch. The phase graph itself draws no noise. The prepass recorded no warnings. The committed run stored 45368 states.
+
+**72** dummy TRs are the DC line (ky = 0), with an ADC. They are simulated and then discarded. They are not in the animation. On a single white-matter point isochromat the echo is near the Ernst magnitude after these dummies, and its phase has stopped drifting. Gray matter is close. CSF (T2 about 0.33 s) is not in a steady echo, so the ventricles are not an Ernst-dark T1-weighted contrast. T2 decay during the readout stays in the signal. The IFFT does not remove it. This is a single contrast. It is not MT, MTR, MTsat, or qMT, and it is not a quantitative fit.
+
+The phase-graph Nyquist frequency is 1/(2 × voxel size). On this 2.0 mm grid that is the edge of the Cartesian k-space, 250 cycles/m. The Gx spoiler sits past that frequency, so it drops residual transverse states. Point isochromats have no intra-voxel dephasing of their own.
+
+ADC samples of the imaging lines sit `4.34e-04` cycles/m off the kx FFT bin (JSON `0.00043355800960398483`), which is `7.80e-05` of a bin, and `4.00e-04` cycles/m off ky (JSON `0.00039999999285100785`), which is `8.64e-05` of a bin. kz during the ADC is 0. The reconstruction is `ifftshift(ifft2(fftshift(K)))` with `norm="backward"`. There is no roll. Image row 0 is anterior, the same orientation as the qMRI hero loader. k-space row 0 is ky = −Ny/2.
+
+Each GIF frame keeps the first n acquired lines in that order, zero-fills the rest, and uses one fixed window taken from the full acquisition. k-space is grayscale `log10|K|`. The floor is the smallest non-zero magnitude of the full acquisition (JSON `0.0024297921918332577`). Unacquired lines stay on that floor. The image window is 0 to the full-recon maximum (JSON `0.05317991226911545`). Frames are not autoscaled. The waveform panel is `waveforms_and_times` of the `.seq` that was simulated: the last dummy TR, then ky = 0, +1, −1. It is not [`docs/demo_outputs/sequence_waveform.png`](docs/demo_outputs/sequence_waveform.png). That file is the qMRI hero sequence, and it plays a Gz.
+
+Mean magnitude on this grid, from the JSON, not rounded: background `0.0016145193949341774`, GM `0.021797800436615944`, WM `0.026721086353063583`, CSF `0.02356090024113655`. The magnitude SHA-256 of the complex image is `37373bc0c25f8cbec570c6886f4bfa4f427dad844af6be0363ca2d7044ec82b6`. The magnitude SHA-256 of the full k-space is `0c4c304e0db48be3954822c1317b271b180997ff045485534c9803445c1760fd`.
+
+Regenerate with `python scripts/run_kspace_process.py --seed 42`. Install Pillow first. Pillow is not in `requirements.txt`. Pillow 13.0.0 wrote the committed GIF. The `.seq` is written next to the figures and is gitignored.
+
+![Centric k-space filling on the strided BrainWeb digital phantom: waveform of the simulated sequence, log k-space, and the partial IFFT](docs/demo_outputs/kspace_process_brainweb.gif)
+
+Key frames from the same run (1 line, then 13, 54, and 108 imaging lines):
+
+![Key frames of the centric fill, with the pypulseq waveform of the simulated sequence](docs/demo_outputs/kspace_process_brainweb_keyframes.png)
+
+Exact record: [`docs/demo_outputs/kspace_process_brainweb_metrics.json`](docs/demo_outputs/kspace_process_brainweb_metrics.json).
+
+This is an educational digital-phantom demo. It is not a reproduction of a paper. The repository stays MIT. MRzero-Core stays AGPL-3.0.
+
 ## Tests
 
 ```bash
@@ -229,7 +264,7 @@ Community Pulseq material. This repository is not course content.
 
 ## Next increments (not in this demo)
 
-Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Cartesian R = 2 CG-SENSE with known synthetic sensitivities is the [reconstruction](#reconstruction) section, on the circular disk and on the processed BrainWeb hero slice (216×180 even crop of the 217×181 stored slice; further downsample factor 1). Still not in this demo:
+Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Cartesian R = 2 CG-SENSE with known synthetic sensitivities is the [reconstruction](#reconstruction) section, on the circular disk and on the processed BrainWeb hero slice (216×180 even crop of the 217×181 stored slice; further downsample factor 1). The [k-space filling](#k-space-filling) section is in this demo: one MRzero-Core phase graph on the 108×90 integer stride of that 216×180 grid (further downsample factor 2, voxel 2.0 mm, no interpolation). Still not in this demo:
 
 - Continuous-wave, Ramani, `qmt_sirfse`, `qmt_bssfp`, ihMT, and spin-lock. A Yarnykh option exists in the fitter and is not the reported path.
 - The Mezer spline receive profile (`mtv_mrQ` spline B1−). It was not added. White matter here is a single T1, so an R1 regression inside WM is singular. A WM-only smoothing spline did not reduce design-referenced MTV error relative to the Gaussian smooth of white-matter M0, and that smooth still runs low. A two-tissue quadratic improved the circular disk and increased coil-shape error on the BrainWeb slice, so it is not used.
