@@ -45,6 +45,7 @@ if str(ROOT) not in sys.path:
 
 from auto_qmri.brainweb_phantom import (
     build_digital_brain_phantom,
+    literature_maps_on_single_compartment,
     mixed_compartment_mask,
     single_compartment_mask,
 )
@@ -121,10 +122,10 @@ def format_csf_honesty(f: float, kr: float) -> str:
 
 ROI_SIGNAL_CAPTION = (
     "Measured points are the mean signal in three locked tissue ROIs (white matter, gray matter, "
-    "and CSF) on winner-take-all labels. They do not overlap. WM is 44 single-compartment and "
-    "5 mixed with GM; GM is 4 single-compartment and 45 mixed with CSF; CSF is 49/49 "
-    "single-compartment. Curves use the non-exchanging multi-compartment signal sum from this run, "
-    "not winner-take-all paint alone."
+    "and CSF) on winner-take-all labels. They do not overlap. WM: 44 single\u2011compartment, "
+    "5 mixed with GM. GM: 4 single\u2011compartment, 45 mixed with CSF. CSF: all 49 voxels "
+    "single\u2011compartment. Curves use the non-exchanging multi-compartment signal sum from this "
+    "run, not winner-take-all paint alone."
 )
 
 # Expected rounded ROI-mean fits (seed 42), for a sanity check after recomputing.
@@ -605,6 +606,8 @@ def colorize(
     vmin: float,
     vmax: float,
     cmap_name: str = "viridis",
+    *,
+    active_mask: np.ndarray | None = None,
 ) -> np.ndarray:
     import matplotlib
 
@@ -615,12 +618,21 @@ def colorize(
     span = max(vmax - vmin, 1e-12)
     norm = np.clip((data - vmin) / span, 0.0, 1.0)
     rgb = (colormaps[cmap_name](norm)[..., :3] * 255.0).astype(np.uint8)
-    rgb[mask <= 0] = 255
+    hide = mask <= 0
+    if active_mask is not None:
+        hide = hide | ~np.asarray(active_mask, dtype=bool)
+    rgb[hide] = 255
     rgb[~np.isfinite(data)] = 255
     return rgb
 
 
-def colorize_error(err: np.ndarray, mask: np.ndarray, clim: float) -> np.ndarray:
+def colorize_error(
+    err: np.ndarray,
+    mask: np.ndarray,
+    clim: float,
+    *,
+    active_mask: np.ndarray | None = None,
+) -> np.ndarray:
     import matplotlib
 
     matplotlib.use("Agg", force=True)
@@ -630,7 +642,10 @@ def colorize_error(err: np.ndarray, mask: np.ndarray, clim: float) -> np.ndarray
     clim = max(float(clim), 1e-12)
     norm = np.clip((data + clim) / (2.0 * clim), 0.0, 1.0)
     rgb = (colormaps["coolwarm"](norm)[..., :3] * 255.0).astype(np.uint8)
-    rgb[mask <= 0] = 255
+    hide = mask <= 0
+    if active_mask is not None:
+        hide = hide | ~np.asarray(active_mask, dtype=bool)
+    rgb[hide] = 255
     rgb[~np.isfinite(data)] = 255
     return rgb
 
@@ -1114,12 +1129,19 @@ def load_run(
     )
     csf = roi_fits["CSF"]["fits"]
     csf_honesty = format_csf_honesty(csf["F"], csf["kr"])
+    literature = None
+    sc_mask = None
+    if compartments is not None:
+        literature = literature_maps_on_single_compartment(compartments)
+        sc_mask = single_compartment_mask(compartments)
     angles, offsets = default_qmt_protocol()
     return {
         "official": official,
         "isolated_candidate": isolated_candidate,
         "scratch_metrics": scratch_metrics,
         "csf_honesty": csf_honesty,
+        "literature": literature,
+        "sc_mask": sc_mask,
         "contrasts": contrasts,
         "fitted": fitted,
         "mask": mask,
@@ -1414,8 +1436,19 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
     y += _line_step(fonts["medium"]) + 6
     note2 = (
         "Closed-form T1, T2, MTR, MTsat and Sled–Pike qMT fitted to the mean signal of each ROI. "
-        "Not a replacement for the official whole-slice table above."
+        "Not a replacement for the committed official table in docs/demo_outputs/metrics.json."
     )
+    if isolated:
+        gm_kr = float(run["roi_fits"]["GM"]["fits"]["kr"])
+        note_mixed = (
+            "GM ROI (45/49 voxels mixed with CSF) and WM ROI (5/49 mixed with GM): mean-curve "
+            f"fits are effective parameters. GM kr {gm_kr:.2f} /s vs literature class 16 is not "
+            "single-compartment recovery failure."
+        )
+        for line in _wrap(note_mixed, fonts["body"], width - 16):
+            draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
+            y += _line_step(fonts["body"])
+        y += 4
     for line in _wrap(note2, fonts["body"], width - 16):
         draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
         y += _line_step(fonts["body"])
@@ -1455,10 +1488,22 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
     return panel
 
 
-def arr_rgb(arr: np.ndarray, mask: np.ndarray, window: list[float], diverging: bool = False) -> np.ndarray:
+def arr_rgb(
+    arr: np.ndarray,
+    mask: np.ndarray,
+    window: list[float],
+    diverging: bool = False,
+    *,
+    active_mask: np.ndarray | None = None,
+) -> np.ndarray:
     if diverging:
-        return colorize_error(arr, mask, max(abs(window[0]), abs(window[1])))
-    return colorize(arr, mask, window[0], window[1])
+        return colorize_error(
+            arr,
+            mask,
+            max(abs(window[0]), abs(window[1])),
+            active_mask=active_mask,
+        )
+    return colorize(arr, mask, window[0], window[1], active_mask=active_mask)
 
 
 def build_frames(
@@ -1474,7 +1519,23 @@ def build_frames(
     mask = run["mask"]
     phantom = run["phantom"]
     roi_masks = run["roi_masks"]
+    lit = run.get("literature")
+    sc_mask = run.get("sc_mask")
     frames: list[tuple[Image.Image, int, str]] = []
+    compare = None
+    if lit is not None and sc_mask is not None:
+        compare = (mask > 0) & np.asarray(sc_mask, dtype=bool)
+
+    recovery_caption = (
+        "Truth and error use single-compartment literature parameters; mixed voxels are blank "
+        "and must not be read as recovery error or fit failure. Fit panels use the full brain mask."
+    )
+    qmt_recovery_caption = (
+        recovery_caption
+        + " Official qMT nmae still reports single-compartment white matter only "
+        "(qMT_F_WM / qMT_kr_WM). CSF F and kr are weakly constrained. Error colorbars are "
+        "fixed at F ±0.06 and kr ±10 /s; CSF residuals may saturate."
+    )
 
     def pack(title, caption, footer, left, right, duration, key):
         image = compose_frame(fonts, title, caption, footer, left, right, left_w, right_w, body_h)
@@ -1486,12 +1547,39 @@ def build_frames(
             rgb, label, unit, windows[key][0], windows[key][1], fonts, roi_masks, mask, left_w, body_h
         )
 
-    def triple(est, ref, key, unit, title_prefix):
+    def recovery_triple(est, ref, map_key, unit, title_prefix):
+        if compare is None:
+            raise SystemExit("recovery_triple requires literature maps and sc_mask")
         err = np.asarray(est, dtype=np.float64) - np.asarray(ref, dtype=np.float64)
+        w_truth = windows.get(map_key + "_truth", windows[map_key])
         items = [
-            (arr_rgb(ref, mask, windows[key]), f"{title_prefix} reference", windows[key], unit, False),
-            (arr_rgb(est, mask, windows[key]), f"{title_prefix} fit", windows[key], unit, False),
-            (arr_rgb(err, mask, windows[key + "_err"], diverging=True), f"{title_prefix} error", windows[key + "_err"], unit, True),
+            (
+                arr_rgb(ref, mask, w_truth, active_mask=compare),
+                f"{title_prefix} truth (sc)",
+                w_truth,
+                unit,
+                False,
+            ),
+            (
+                arr_rgb(est, mask, windows[map_key]),
+                f"{title_prefix} fit",
+                windows[map_key],
+                unit,
+                False,
+            ),
+            (
+                arr_rgb(
+                    err,
+                    mask,
+                    windows[map_key + "_err"],
+                    diverging=True,
+                    active_mask=compare,
+                ),
+                f"{title_prefix} error (sc)",
+                windows[map_key + "_err"],
+                unit,
+                True,
+            ),
         ]
         return left_grid(items, fonts, roi_masks, mask, left_w, body_h)
 
@@ -1559,9 +1647,9 @@ def build_frames(
     )
     pack(
         "T1: reference, fit, and error",
-        "Design T1 | fitted T1 | fit minus design, on the same display window for the maps (error uses a symmetric window from the finished error array).",
+        recovery_caption,
         FOOTER_RUNNING,
-        triple(fitted["T1"], phantom.T1, "T1", "s", "T1"),
+        recovery_triple(fitted["T1"], lit["T1"], "T1", "s", "T1"),
         vfa_model,
         DUR_MAP_MS,
         "t1_triple",
@@ -1610,9 +1698,9 @@ def build_frames(
     )
     pack(
         "T2: reference, fit, and error",
-        "Design T2 | fitted T2 | fit minus design.",
+        recovery_caption,
         FOOTER_RUNNING,
-        triple(fitted["T2"], phantom.T2, "T2", "s", "T2"),
+        recovery_triple(fitted["T2"], lit["T2"], "T2", "s", "T2"),
         mese_model,
         DUR_MAP_MS,
         "t2_triple",
@@ -1699,17 +1787,44 @@ def build_frames(
         DUR_MAP_MS,
         "qmt_maps",
     )
+    f_err = np.asarray(fitted["qMT_F"], dtype=np.float64) - np.asarray(lit["F"], dtype=np.float64)
+    kr_err = np.asarray(fitted["qMT_kr"], dtype=np.float64) - np.asarray(lit["kr"], dtype=np.float64)
     pack(
         "qMT: reference, fit, and error",
-        "Design F and kr | fitted maps | fit minus design. White-matter kr on the whole-slice maps keeps a small bias from fixing R1r equal to the VFA R1f (about +0.56 /s).\n"
-        + run["csf_honesty"],
+        qmt_recovery_caption + "\n" + run["csf_honesty"],
         FOOTER_RUNNING,
         left_grid(
             [
-                (arr_rgb(phantom.F, mask, windows["qMT_F"]), "F reference", windows["qMT_F"], "F", False),
+                (
+                    arr_rgb(lit["F"], mask, windows["qMT_F_truth"], active_mask=compare),
+                    "F truth (sc)",
+                    windows["qMT_F_truth"],
+                    "F",
+                    False,
+                ),
                 (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "F fit", windows["qMT_F"], "F", False),
-                (arr_rgb(fitted["qMT_F"] - phantom.F, mask, windows["F_err"], diverging=True), "F error", windows["F_err"], "F", True),
-                (arr_rgb(fitted["qMT_kr"] - phantom.kr, mask, windows["kr_err"], diverging=True), "kr error", windows["kr_err"], "/s", True),
+                (
+                    arr_rgb(f_err, mask, windows["F_err"], diverging=True, active_mask=compare),
+                    "F error (sc)",
+                    windows["F_err"],
+                    "F",
+                    True,
+                ),
+                (
+                    arr_rgb(lit["kr"], mask, windows["qMT_kr_truth"], active_mask=compare),
+                    "kr truth (sc)",
+                    windows["qMT_kr_truth"],
+                    "/s",
+                    False,
+                ),
+                (arr_rgb(fitted["qMT_kr"], mask, windows["qMT_kr"]), "kr fit", windows["qMT_kr"], "/s", False),
+                (
+                    arr_rgb(kr_err, mask, windows["kr_err"], diverging=True, active_mask=compare),
+                    "kr error (sc)",
+                    windows["kr_err"],
+                    "/s",
+                    True,
+                ),
             ],
             fonts,
             roi_masks,
@@ -1721,10 +1836,24 @@ def build_frames(
         DUR_MAP_MS,
         "qmt_triple",
     )
+    metrics_caption = (
+        "The upper table is scratch whole-slice metrics from this compartment-sum forward-model "
+        "run (seed 42). It is not the committed docs/demo_outputs/metrics.json. White-matter F "
+        "and kr R² stay undefined. GM ROI (45/49 voxels mixed with CSF) and WM ROI (5/49 mixed "
+        "with GM) mean-curve fits are effective parameters. The lower table is ROI-mean curve "
+        "fits from this same run.\n"
+        + run["csf_honesty"]
+        if run.get("isolated_candidate")
+        else (
+            "The upper table is the official whole-slice hero summary (seed 42). MTsat R² is "
+            "0.9996 (JSON 0.999559), not 1.000. White-matter F and kr R² stay undefined. The "
+            "lower table is the ROI-mean curve fits from this same run.\n"
+            + run["csf_honesty"]
+        )
+    )
     pack(
         "Internal-consistency metrics (seed 42)",
-        "The upper table is the official whole-slice hero summary (seed 42). MTsat R² is 0.9996 (JSON 0.999559), not 1.000. White-matter F and kr R² stay undefined. The lower table is the ROI-mean curve fits from this same run; it does not replace the official table.\n"
-        + run["csf_honesty"],
+        metrics_caption,
         FOOTER_RUNNING + "\n" + FOOTER_FULL,
         left_grid(
             [
@@ -1749,6 +1878,13 @@ def display_windows(run: dict) -> dict[str, list[float]]:
     contrasts = run["contrasts"]
     mask = run["mask"]
     phantom = run["phantom"]
+    lit = run.get("literature")
+    sc_mask = run.get("sc_mask")
+    sc_active = None
+    if lit is not None and sc_mask is not None:
+        sc_active = (mask > 0) & np.asarray(sc_mask, dtype=bool)
+    sc_float = sc_active.astype(np.float32) if sc_active is not None else mask
+
     windows = {
         "VFA": list(window_from_stack(contrasts["VFA"], mask)),
         "MESE": list(window_from_stack(contrasts["MESE"], mask)),
@@ -1766,16 +1902,34 @@ def display_windows(run: dict) -> dict[str, list[float]]:
         "qMT_F": list(window_from_finished(fitted["qMT_F"], mask, "qMT_F")),
         "qMT_kr": list(window_from_finished(fitted["qMT_kr"], mask, "qMT_kr")),
     }
-    for key, ref in (
-        ("T1_err", fitted["T1"] - phantom.T1),
-        ("T2_err", fitted["T2"] - phantom.T2),
-        ("F_err", fitted["qMT_F"] - phantom.F),
-        ("kr_err", fitted["qMT_kr"] - phantom.kr),
-    ):
-        err = np.asarray(ref, dtype=np.float64)
-        finite = np.isfinite(err) & (mask > 0)
-        clim = float(np.nanmax(np.abs(err[finite]))) if np.any(finite) else 1.0
-        windows[key] = [-clim, clim]
+    if lit is not None and sc_active is not None:
+        windows["T1_truth"] = list(window_from_finished(lit["T1"], sc_float, "T1"))
+        windows["T2_truth"] = list(window_from_finished(lit["T2"], sc_float, "T2"))
+        windows["qMT_F_truth"] = list(window_from_finished(lit["F"], sc_float, "qMT_F"))
+        windows["qMT_kr_truth"] = list(window_from_finished(lit["kr"], sc_float, "qMT_kr"))
+        for map_key, est_key, ref_key in (
+            ("T1", "T1", "T1"),
+            ("T2", "T2", "T2"),
+        ):
+            err = np.asarray(fitted[est_key], dtype=np.float64) - np.asarray(lit[ref_key], dtype=np.float64)
+            finite = sc_active & np.isfinite(lit[ref_key]) & np.isfinite(err)
+            vals = np.abs(err[finite])
+            clim = float(np.percentile(vals, 99)) if vals.size else 0.01
+            clim = max(clim, 1e-6)
+            windows[map_key + "_err"] = [-clim, clim]
+        windows["F_err"] = [-0.06, 0.06]
+        windows["kr_err"] = [-10.0, 10.0]
+    else:
+        for key, ref in (
+            ("T1_err", fitted["T1"] - phantom.T1),
+            ("T2_err", fitted["T2"] - phantom.T2),
+            ("F_err", fitted["qMT_F"] - phantom.F),
+            ("kr_err", fitted["qMT_kr"] - phantom.kr),
+        ):
+            err = np.asarray(ref, dtype=np.float64)
+            finite = np.isfinite(err) & (mask > 0)
+            clim = float(np.nanmax(np.abs(err[finite]))) if np.any(finite) else 1.0
+            windows[key] = [-clim, clim]
     return windows
 
 
