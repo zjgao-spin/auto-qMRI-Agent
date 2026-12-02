@@ -39,6 +39,8 @@ The preview below plays the pulse-sequence waveform, the method, and the results
 
 Still frames from the same run (not repeated below): [`sequence_waveform.png`](docs/demo_outputs/sequence_waveform.png), [`method_schematic.png`](docs/demo_outputs/method_schematic.png), [`demo_overview.png`](docs/demo_outputs/demo_overview.png). Map grids: [`maps.png`](docs/demo_outputs/maps.png), [`qmt_maps.png`](docs/demo_outputs/qmt_maps.png). Exact values: [`metrics.json`](docs/demo_outputs/metrics.json).
 
+The same run as a signal-and-model walkthrough: [`fitting_walkthrough.gif`](docs/demo_outputs/fitting_walkthrough.gif) ([keyframes](docs/demo_outputs/fitting_walkthrough_keyframes.png)). Measured points and the model curve at the fitted parameters, then the fitted maps; not an optimizer trace. At the CSF centroid voxel, fitted F is near the lower bound, so kr is weakly constrained.
+
 Hero summary (seed 42), rounded from that JSON. The overview prints R² to four decimal places. MTsat R² is **0.9996** (JSON **0.999559**), not 1.000.
 
 | Map | nmae | bias | R² |
