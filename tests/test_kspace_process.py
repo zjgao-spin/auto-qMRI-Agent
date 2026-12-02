@@ -14,19 +14,27 @@ from pathlib import Path
 import numpy as np
 import pypulseq as pp
 
+from auto_qmri.brainweb_phantom import (
+    build_digital_brain_phantom,
+    partial_volume_compartments,
+)
 from auto_qmri.kspace_process import (
+    DEMO_FLIP_DEG,
+    DEMO_TR_S,
     QMRI_HERO_SHA256,
     acquisition_k_errors,
     assemble_kspace,
     build_centric_spoiled_gre,
     cartesian_ifft,
     centric_linear_indices,
+    ernst_of_compartments,
     kspace_floor,
     ky_offsets,
     log_kspace,
     mrzero_system,
     readout_flat_time,
     run_encoded_gre,
+    spoiled_gre_ernst_echo,
     spoiler_duration,
     stride_brainweb,
 )
@@ -42,9 +50,9 @@ METRICS = OUT / "kspace_process_brainweb_metrics.json"
 # Byte locks of the files this increment commits. A later regeneration has to
 # update both the files and these digests together.
 OUTPUT_SHA256 = {
-    "docs/demo_outputs/kspace_process_brainweb.gif": "de572c689737c574e0678e4db9d3319b52df5b7bdbc9cc2bd3360974d5816cc2",
-    "docs/demo_outputs/kspace_process_brainweb_keyframes.png": "8d477b97653336c0af7bb9a1733efd48c5e71b0774a4cc2607d07b2c444d6c00",
-    "docs/demo_outputs/kspace_process_brainweb_metrics.json": "c0d05b36f41ccb864fb1a8cc11bf1bba4c82807ad9ea219a25d89b6c67935d2d",
+    "docs/demo_outputs/kspace_process_brainweb.gif": "1a9c0e6dd1ac1987a1c891f4db17ee66aa09a43b43a9b4a70fc134adc7d759ef",
+    "docs/demo_outputs/kspace_process_brainweb_keyframes.png": "36be835a62475203db8e8e1776d10cc777d0cfaf337a667436b74f7ae6ffe584",
+    "docs/demo_outputs/kspace_process_brainweb_metrics.json": "7072fbb8d24c45dfbfe5cce8022c9f4eaab5456ae014e3c1cb3be2423463f7a2",
 }
 
 # Independent copy of the qMRI hero lock. The module constant is checked
@@ -154,6 +162,130 @@ def test_stride_of_the_processed_slice_keeps_the_216_by_180_grid_without_interpo
         assert np.any(center == label)
 
 
+def test_partial_volume_splits_mixed_voxels_and_leaves_the_hero_paint_alone():
+    """The k-space object sums tissue channels. The hero T1 map stays one value per label."""
+    hero = build_digital_brain_phantom()
+    for label in (1, 2, 3):
+        values = hero.T1[hero.labels == label]
+        assert np.unique(values).size == 1
+
+    synthetic_wm = np.array([[0.70, 0.35], [0.0, 0.005]], dtype=np.float32)
+    synthetic_gm = np.array([[0.0, 0.40], [0.80, 0.0]], dtype=np.float32)
+    synthetic_csf = np.array([[0.0, 0.0], [0.0, 0.50]], dtype=np.float32)
+    synthetic = {
+        item["name"]: item
+        for item in partial_volume_compartments(synthetic_wm, synthetic_gm, synthetic_csf)
+    }
+    assert np.isclose(synthetic["WM"]["pd"][0, 0], np.float32(0.70) * np.float32(0.85))
+    assert synthetic["GM"]["pd"][0, 0] == 0.0
+    assert synthetic["CSF"]["pd"][0, 0] == 0.0
+    assert np.isclose(synthetic["WM"]["pd"][0, 1], np.float32(0.35) * np.float32(0.85))
+    assert np.isclose(synthetic["GM"]["pd"][0, 1], np.float32(0.40) * np.float32(0.80))
+    assert synthetic["WM"]["pd"][1, 1] == 0.0
+    assert np.isclose(synthetic["CSF"]["pd"][1, 1], np.float32(0.50))
+    assert synthetic["WM"]["t1"] == np.float32(1.0 / 0.9)
+    assert synthetic["GM"]["t2"] == np.float32(0.1)
+    assert synthetic["CSF"]["t2"] == np.float32(1.0 / 3.0)
+
+    grid = stride_brainweb(1)
+    compartments = grid["compartments"]
+    names = [item["name"] for item in compartments]
+    assert names == ["WM", "GM", "CSF"]
+    occupied = np.stack([item["pd"] > 0 for item in compartments])
+    n_iso = int(occupied.sum())
+    labeled = int(np.count_nonzero(grid["labels"] > 0))
+    assert n_iso > labeled
+    n_multi = int(np.count_nonzero(occupied.sum(axis=0) >= 2))
+    assert n_multi > 1000
+    summary = grid["processing"]["partial_volume"]
+    assert summary["n_isochromats_total"] == n_iso
+    assert "TissueDict.build" in summary["model"]
+    assert "no within-class" in summary["single_compartment"].lower() or "one T1" in summary["single_compartment"]
+    assert "fat" in summary["omitted"]
+    # Winner-take-all T1 on this grid is still the hero paint. The image is not.
+    for label in (1, 2, 3):
+        assert np.unique(grid["t1"][grid["labels"] == label]).size == 1
+    reference = ernst_of_compartments(
+        compartments, grid["pd"].shape, DEMO_FLIP_DEG, DEMO_TR_S, 0.002447
+    )
+    painted = np.zeros(grid["pd"].shape, dtype=np.float64)
+    brain = grid["labels"] > 0
+    painted[brain] = spoiled_gre_ernst_echo(
+        grid["pd"][brain], grid["t1"][brain], grid["t2"][brain], DEMO_FLIP_DEG, DEMO_TR_S, 0.002447
+    )
+    mixed = occupied.sum(axis=0) >= 2
+    gap = np.abs(reference[mixed] - painted[mixed]) / np.maximum(painted[mixed], 1e-8)
+    assert float(np.median(gap)) > 0.02
+    only_wm = occupied[0] & ~occupied[1] & ~occupied[2]
+    only_echo = spoiled_gre_ernst_echo(
+        compartments[0]["pd"][only_wm],
+        compartments[0]["t1"],
+        compartments[0]["t2"],
+        DEMO_FLIP_DEG,
+        DEMO_TR_S,
+        0.002447,
+    )
+    assert np.allclose(reference[only_wm], only_echo, rtol=1e-6, atol=1e-8)
+    # Sub-threshold channels still sit in the painted PD, so a single-compartment
+    # voxel is close to the hero paint and is not a new relaxation.
+    pure_gap = np.abs(reference[only_wm] - painted[only_wm]) / np.maximum(painted[only_wm], 1e-8)
+    assert float(np.median(pure_gap)) < 0.01
+    assert float(np.max(pure_gap)) < 0.03
+
+
+def test_colocated_compartments_are_not_the_winner_relaxation(tmp_path):
+    """Two tissues at one voxel. The echo follows the sum, not the winner's T1."""
+    ny = nx = 8
+    y, x = 3, 5
+    wm = np.zeros((ny, nx), dtype=np.float32)
+    gm = np.zeros((ny, nx), dtype=np.float32)
+    wm[y, x] = np.float32(0.4)
+    gm[y, x] = np.float32(0.3)
+    labels = np.zeros((ny, nx), dtype=np.int32)
+    labels[y, x] = 2
+    t1 = np.ones((ny, nx), dtype=np.float32)
+    t2 = np.full((ny, nx), 0.1, dtype=np.float32)
+    t1[y, x] = np.float32(1.0 / 0.9)
+    t2[y, x] = np.float32(1.0 / 14.0)
+    compartments = partial_volume_compartments(wm, gm, np.zeros((ny, nx), dtype=np.float32))
+    both = run_encoded_gre(
+        wm + gm,
+        t1,
+        t2,
+        labels,
+        voxel_m_y=0.002,
+        voxel_m_x=0.002,
+        seq_path=tmp_path / "both.seq",
+        n_dummy=80,
+        seed=42,
+        compartments=compartments,
+    )
+    assert both["n_voxels"] == 2
+    assert both["prepass_warnings"] == []
+    assert set(both["probes"]) == {"WM", "GM"}
+    image = np.abs(both["image"])
+    peak = np.unravel_index(int(np.argmax(image)), image.shape)
+    assert peak == (y, x)
+    reference = ernst_of_compartments(
+        compartments,
+        (ny, nx),
+        both["flip_deg"],
+        both["played_tr_s"],
+        both["grid"]["te_s"],
+    )
+    winner = spoiled_gre_ernst_echo(
+        float(wm[y, x] * 0.85 + gm[y, x] * 0.80),
+        float(t1[y, x]),
+        float(t2[y, x]),
+        both["flip_deg"],
+        both["played_tr_s"],
+        both["grid"]["te_s"],
+    )
+    got = float(image[y, x])
+    assert abs(got - reference[y, x]) / reference[y, x] < 0.05
+    assert abs(got - winner) / winner > 0.05
+
+
 def test_point_isochromat_peaks_on_its_voxel(tmp_path):
     ny = nx = 16
     y, x = 4, 10
@@ -199,10 +331,16 @@ def test_committed_outputs_match_their_locks_and_the_gif_loops():
     assert delays == [8] * 216
     assert b"NETSCAPE2.0\x03\x01\x00\x00\x00" in data
     committed = json.loads(METRICS.read_text())
-    assert committed["magnitude_sha256"] == "8181251175c861f1a4e29d7712a7ff97bc4c87e1e62695dad7ad5c6e688d70e8"
-    assert committed["kspace_magnitude_sha256"] == "130754588cbfc407006aa79c6819f478e3c7877ba4576310187687015151e8ad"
+    assert committed["magnitude_sha256"] == "b8226a79c503feae8fd47d8702277cfb68b410e6201f073ed391ea28e3627aaa"
+    assert committed["kspace_magnitude_sha256"] == "2a14a0c6f86a0633c228a26a7c6fa817cbf99f33a0de5241dc96d0ed19501744"
     assert committed["mrzero"]["version"] == "1.6.1"
-    assert committed["mrzero"]["n_voxels"] == 19876
+    partial = committed["processing"]["partial_volume"]
+    assert committed["mrzero"]["n_voxels"] == partial["n_isochromats_total"] == 33412
+    assert partial["n_isochromats"] == {"WM": 11394, "GM": 13427, "CSF": 8591}
+    assert partial["n_voxels_by_compartment_count"]["1"] == 7300
+    assert partial["per_tissue"]["WM"]["n_single_compartment"] == 4404
+    assert "within-class" in partial["single_compartment"]
+    assert "fat" in partial["omitted"]
     assert committed["mrzero"]["n_states"] == 140199
     assert committed["mrzero"]["prepass_warnings"] == []
     assert committed["mrzero"]["nyquist_per_m"] == [500.0, 500.0, 500.0]
@@ -249,6 +387,14 @@ def test_readme_quotes_the_json_and_keeps_the_honesty_lines():
     for name, value in committed["tissue_mean_magnitude"].items():
         assert json.dumps(value) in section
         assert name in ("background", "GM", "WM", "CSF")
+    for name in ("GM", "WM", "CSF"):
+        assert json.dumps(committed["tissue_magnitude_spread"][name]["cv"]) in section
+    assert json.dumps(committed["tissue_magnitude_spread"]["WM"]["p05"]) in section
+    assert json.dumps(committed["tissue_magnitude_spread"]["WM"]["p95"]) in section
+    partial = committed["processing"]["partial_volume"]
+    for name in ("WM", "GM", "CSF"):
+        assert json.dumps(partial["per_tissue"][name]["single_compartment_pd_cv"]) in section
+        assert str(partial["per_tissue"][name]["n_single_compartment"]) in section
     assert json.dumps(committed["display"]["kspace_floor"]) in section
     assert json.dumps(committed["display"]["image_vmax"]) in section
     assert json.dumps(committed["protocol"]["spoil_duration_s"]) in section
@@ -268,7 +414,16 @@ def test_readme_quotes_the_json_and_keeps_the_honesty_lines():
         "no interpolation",
         "1.0 mm",
         "not the native 0.5 mm volume",
-        "19876",
+        "33412",
+        "TissueDict.build",
+        "TissueDict.combine",
+        "within-class",
+        "not a within-class T1 map",
+        "4404",
+        "7300",
+        "11616",
+        "960",
+        "Fat, muscle, skin, skull, vessels",
         "433",
         "140199",
         "72 dummy TRs leave that echo moving",

@@ -7,9 +7,11 @@ grayscale k-space in acquisition order, and the partial Cartesian IFFT.
 
 The object is BrainWeb subject 04, mid-axial z=182, on the 216×180 processed
 hero grid (1.0 mm, no further stride, no interpolation). It is not the native
-0.5 mm volume. It is a digital phantom. It is not in-vivo and not a patient.
-Gz is not played. This is not a quantitative fit and not an MT, MTR, MTsat,
-or qMT path.
+0.5 mm volume. Each WM, GM, or CSF channel above 0.01 is its own point
+isochromat, and a mixed voxel is their sum. A single-channel voxel keeps that
+class's one T1 and T2. It is a digital phantom. It is not in-vivo and not a
+patient. Gz is not played. This is not a quantitative fit and not an MT, MTR,
+MTsat, or qMT path.
 
 Pillow writes the GIF. It is not in requirements.txt. The committed GIF was
 written with the Pillow that was installed for that run.

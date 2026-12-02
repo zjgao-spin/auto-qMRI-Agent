@@ -1,13 +1,15 @@
 {
   "method": "centric_cartesian_spoiled_gre_mrzero_phase_graph",
   "scope": "Educational digital-phantom demo. BrainWeb subject 04, mid-axial z=182, on the strided processed grid described below. Not a clinical diagnostic tool. Not in-vivo or scanner validation. Not a patient. Not a patient-specific digital twin. The circular WM/GM/CSF disk is not this object, and that disk is not a brain.",
-  "claim": "One MRzero-Core spatial simulation (VoxelGridPhantom point isochromats, compute_graph + execute_graph) of the centric Cartesian spoiled GRE whose .seq was written for this run. Partial images are the Cartesian IFFT of the first acquired lines. Not a reproduction of a paper. Not MT, MTR, MTsat, or qMT. Not a quantitative fit.",
+  "claim": "One MRzero-Core spatial simulation (point isochromats, TissueDict.build, compute_graph + execute_graph) of the centric Cartesian spoiled GRE whose .seq was written for this run. One isochromat per BrainWeb WM, GM, or CSF channel above 0.01. A voxel with several channels is the sum of those isochromats. Partial images are the Cartesian IFFT of the first acquired lines. Not a reproduction of a paper. Not MT, MTR, MTsat, or qMT. Not a quantitative fit. Not a within-class T1 or T2 map.",
   "not_done": [
     "slice selection",
     "a played Gz lobe",
     "multiple contrasts or a VFA/T2/MT fit",
     "in-vivo or scanner data",
-    "radial, spiral, NUFFT, or CG-SENSE"
+    "radial, spiral, NUFFT, or CG-SENSE",
+    "a within-class T1 or T2 map",
+    "fat, skull, scalp, or vessels"
   ],
   "mrzero": {
     "package": "MRzeroCore",
@@ -18,7 +20,7 @@
     "backend": "pulseq_rs",
     "samples_onres": 1,
     "rf_model": "One instantaneous rotation per TR. The pypulseq waveform shows the 200 \u00b5s block that was written into the .seq. MRzero does not integrate that block as a finite RF and does not select a slice.",
-    "n_voxels": 19876,
+    "n_voxels": 33412,
     "n_states": 140199,
     "max_state_count": 2000,
     "min_state_mag": 1e-05,
@@ -90,8 +92,67 @@
     "fov_y_m": 0.216,
     "fov_x_m": 0.18,
     "metrics_grid": "The k-space and the IFFT are on this 216\u00d7180 grid (voxel 1 mm). They are not images of the native 0.5 mm volume and not images of the 217\u00d7181 stored slice. The qMRI hero figures stay on that stored slice.",
+    "partial_volume": {
+      "model": "One point isochromat per BrainWeb WM, GM, or CSF channel above 0.01. MRzero-Core TissueDict.build concatenates those isochromats, so a voxel with more than one channel is the sum of non-exchanging compartments. This is not TissueDict.combine, which averages T1 and T2 and which MRzero describes as no partial volume. It is the same sum the BrainWeb MRI simulator uses when it weights each tissue signal by the fuzzy fraction (Kwan, Evans, and Pike, IEEE TMI 1999). This demo is not a reproduction of that simulator.",
+      "threshold": 0.01,
+      "pd_scale": {
+        "WM": 0.85,
+        "GM": 0.8,
+        "CSF": 1.0
+      },
+      "t1_s": {
+        "WM": 1.1111111640930176,
+        "GM": 1.6666666269302368,
+        "CSF": 4.0
+      },
+      "t2_s": {
+        "WM": 0.0714285746216774,
+        "GM": 0.10000000149011612,
+        "CSF": 0.3333333432674408
+      },
+      "n_isochromats": {
+        "WM": 11394,
+        "GM": 13427,
+        "CSF": 8591
+      },
+      "n_isochromats_total": 33412,
+      "n_voxels_by_compartment_count": {
+        "0": 19004,
+        "1": 7300,
+        "2": 11616,
+        "3": 960
+      },
+      "per_tissue": {
+        "WM": {
+          "n_voxels": 11394,
+          "n_single_compartment": 4404,
+          "single_compartment_pd_cv": 0.00791177712380886
+        },
+        "GM": {
+          "n_voxels": 13427,
+          "n_single_compartment": 851,
+          "single_compartment_pd_cv": 0.05788568779826164
+        },
+        "CSF": {
+          "n_voxels": 8591,
+          "n_single_compartment": 2045,
+          "single_compartment_pd_cv": 0.14354196190834045
+        }
+      },
+      "single_compartment": "A voxel with only one channel above 0.01 keeps that class's one T1 and one T2. BrainWeb subject 04 does not store a within-class T1 or T2 map, and none was added. The remaining proton-density spread inside those voxels is the stored fuzzy channel.",
+      "omitted": [
+        "fat",
+        "muscle",
+        "skin",
+        "skull",
+        "vessels",
+        "glial matter",
+        "connective tissue"
+      ],
+      "omitted_reason": "The committed npz stores WM, GM, and CSF only. MRzero's 3T BrainWeb json also lists fat and vessels. Fat is not simulated: its short T1 would set the 0-to-max display window, and that json shifts fat by -440 Hz, which this on-grid IFFT does not model. Vessels are not a channel in the npz. Skull, muscle, skin, glial matter, and connective tissue are not simulated. No synthetic B0 or B1 map was added."
+    },
     "unlabeled_pd_voxels_not_simulated": 6,
-    "unlabeled_pd_note": "6 voxel(s) on this grid have proton density above 1e-06 and no GM/WM/CSF label. The loader paints T1 only when a tissue fraction exceeds 0.01. Those voxels are not isochromats and are not given an invented T1."
+    "unlabeled_pd_note": "6 voxel(s) on this grid have proton density above 1e-06 and no GM/WM/CSF label. A channel at or below 0.01 is not an isochromat. Those voxels are not given an invented T1. The qMRI hero still paints one T1 per winning label; this path does not."
   },
   "protocol": {
     "seed": 42,
@@ -346,12 +407,12 @@
   },
   "display": {
     "kspace": "log10|K|, grayscale, nearest-neighbour, fixed window from the full acquisition",
-    "kspace_floor": 0.0009979396127164364,
-    "kspace_log10_vmin": -3.0008959770202637,
-    "kspace_log10_vmax": 2.6764538288116455,
+    "kspace_floor": 0.0003921579918824136,
+    "kspace_log10_vmin": -3.406538963317871,
+    "kspace_log10_vmax": 2.627326726913452,
     "image": "magnitude, grayscale, nearest-neighbour, fixed window 0 to the full-recon maximum",
     "image_vmin": 0.0,
-    "image_vmax": 0.04269847646355629,
+    "image_vmax": 0.02696334756910801,
     "unacquired_lines": "zero in K, so they sit on the log floor"
   },
   "steady_state": {
@@ -370,7 +431,7 @@
           "played_tr_s": 0.014990000000000146,
           "te_s": 0.002447,
           "prepass_warnings": [],
-          "placement": "One point isochromat at voxel index (ny/2, nx/2), which the centered affine puts at the isocenter. Every TR is ky = 0. PD, T1, and T2 are the medians of that label on the simulated grid."
+          "placement": "One point isochromat at voxel index (ny/2, nx/2), which the centered affine puts at the isocenter. Every TR is ky = 0. PD, T1, and T2 are the medians of that winner-take-all label on the painted grid. The imaging object is the partial-volume isochromat list, not this one voxel. The probe checks that these three relaxations stay still across the imaging train."
         },
         "WM": {
           "PD": 0.5962353348731995,
@@ -384,7 +445,7 @@
           "played_tr_s": 0.014990000000000146,
           "te_s": 0.002447,
           "prepass_warnings": [],
-          "placement": "One point isochromat at voxel index (ny/2, nx/2), which the centered affine puts at the isocenter. Every TR is ky = 0. PD, T1, and T2 are the medians of that label on the simulated grid."
+          "placement": "One point isochromat at voxel index (ny/2, nx/2), which the centered affine puts at the isocenter. Every TR is ky = 0. PD, T1, and T2 are the medians of that winner-take-all label on the painted grid. The imaging object is the partial-volume isochromat list, not this one voxel. The probe checks that these three relaxations stay still across the imaging train."
         },
         "CSF": {
           "PD": 0.9960784316062927,
@@ -398,7 +459,7 @@
           "played_tr_s": 0.014990000000000146,
           "te_s": 0.002447,
           "prepass_warnings": [],
-          "placement": "One point isochromat at voxel index (ny/2, nx/2), which the centered affine puts at the isocenter. Every TR is ky = 0. PD, T1, and T2 are the medians of that label on the simulated grid."
+          "placement": "One point isochromat at voxel index (ny/2, nx/2), which the centered affine puts at the isocenter. Every TR is ky = 0. PD, T1, and T2 are the medians of that winner-take-all label on the painted grid. The imaging object is the partial-volume isochromat list, not this one voxel. The probe checks that these three relaxations stay still across the imaging train."
         }
       },
       "window": "The window is the 216 TRs after 433 leading ky = 0 TRs. Those leading TRs are the dummy count used for imaging.",
@@ -407,28 +468,55 @@
     }
   },
   "ernst_comparison": {
-    "expression": "PD * sin(alpha) * (1-E1)/(1-E1*cos(alpha)) * exp(-TE/T2), E1 = exp(-played_TR/T1). Perfect spoiling is assumed. Background and unlabeled voxels are 0.",
-    "nrmse_inside_brain_mask": 0.02076432207158914,
+    "expression": "Sum over WM, GM, and CSF compartments of PD_c * sin(alpha) * (1-E1_c)/(1-E1_c*cos(alpha)) * exp(-TE/T2_c), E1_c = exp(-played_TR/T1_c). Perfect spoiling is assumed. A channel at or below 0.01 does not contribute. This is not a winner-take-all T1.",
+    "nrmse_inside_brain_mask": 0.021564405574932152,
     "tissue_mean_ernst": {
       "background": 0.0,
-      "GM": 0.02107784630376109,
-      "WM": 0.02709467717276927,
-      "CSF": 0.012824355434597843
+      "GM": 0.018487540897221884,
+      "WM": 0.024331156929358826,
+      "CSF": 0.012817995403733302
     },
     "note": "This map is a comparison only. The committed image is the phase-graph IFFT. It is not replaced by this expression, and the comparison is not a T1 or proton-density fit."
   },
   "tissue_mean_magnitude": {
-    "background": 4.2396914068376645e-06,
-    "GM": 0.021378668025135994,
-    "WM": 0.027601193636655807,
-    "CSF": 0.011978152208030224
+    "background": 1.7984704988598388e-06,
+    "GM": 0.01856436511565041,
+    "WM": 0.024750936341553544,
+    "CSF": 0.011972349685230258
   },
-  "magnitude_sha256": "8181251175c861f1a4e29d7712a7ff97bc4c87e1e62695dad7ad5c6e688d70e8",
-  "kspace_magnitude_sha256": "130754588cbfc407006aa79c6819f478e3c7877ba4576310187687015151e8ad",
+  "tissue_magnitude_spread": {
+    "background": {
+      "std": 2.5492715501879835e-06,
+      "cv": 1.4174664259458933,
+      "p05": 1.1686640206676204e-07,
+      "p95": 5.678685465682055e-06
+    },
+    "GM": {
+      "std": 0.0023391908197163704,
+      "cv": 0.12600435324041062,
+      "p05": 0.012954336777329444,
+      "p95": 0.019887642189860343
+    },
+    "WM": {
+      "std": 0.0027911227696088086,
+      "cv": 0.11276837090493758,
+      "p05": 0.020013430807739496,
+      "p95": 0.026853180211037397
+    },
+    "CSF": {
+      "std": 0.0017184492115696092,
+      "cv": 0.1435348329066584,
+      "p05": 0.008376305177807807,
+      "p95": 0.012596782483160495
+    }
+  },
+  "tissue_magnitude_spread_note": "Means, standard deviations, and percentiles use the winner-take-all GM/WM/CSF label. The magnitude is the partial-volume sum, so a label is not one intensity where that voxel also holds another channel above 0.01. A voxel with only one such channel still has that class's single T1 and T2.",
+  "magnitude_sha256": "b8226a79c503feae8fd47d8702277cfb68b410e6201f073ed391ea28e3627aaa",
+  "kspace_magnitude_sha256": "2a14a0c6f86a0633c228a26a7c6fa817cbf99f33a0de5241dc96d0ed19501744",
   "captions": {
     "suptitle": "Centric Cartesian spoiled GRE on the BrainWeb digital phantom. k-space fills in acquisition order; the image is the partial IFFT.",
     "waveform_title": "pypulseq waveforms_and_times of the simulated .seq. Last dummy TR, then ky = 0, +1, \u22121. Gz is not played.",
-    "note": "Educational digital-phantom demo. BrainWeb subject 04, mid-axial z=182, on this 216\u00d7180 processed grid (further downsample factor 1, voxel 1 mm, no interpolation; not the native 0.5 mm volume and not the stored 217\u00d7181 slice). Not in-vivo, not a patient, not a clinical diagnostic tool. One MRzero-Core phase-graph simulation of point isochromats (compute_graph + execute_graph). Single contrast. Not MT, MTR, MTsat, or qMT, and not a quantitative fit. Gz is not played. The RF is one instantaneous rotation; there is no slice selection. 433 dummy TRs (ky = 0) are simulated and are not in the animation. After these dummies, an isocenter point isochromat of GM, WM, or CSF changes by less than 1% in magnitude and less than 1 degree in phase across the imaging train. Reconstruction is ifftshift(ifft2(fftshift(K))), no roll.",
+    "note": "Educational digital-phantom demo. BrainWeb subject 04, mid-axial z=182, on this 216\u00d7180 processed grid (further downsample factor 1, voxel 1 mm, no interpolation; not the native 0.5 mm volume and not the stored 217\u00d7181 slice). Not in-vivo, not a patient, not a clinical diagnostic tool. One MRzero-Core phase-graph simulation of point isochromats (compute_graph + execute_graph). One isochromat per WM, GM, or CSF channel above 0.01; a mixed voxel is their sum. A single-channel voxel keeps that class's one T1 and T2. No within-class map was added. Single contrast. Not MT, MTR, MTsat, or qMT, and not a quantitative fit. Gz is not played. The RF is one instantaneous rotation; there is no slice selection. 433 dummy TRs (ky = 0) are simulated and are not in the animation. After these dummies, an isocenter point isochromat of GM, WM, or CSF changes by less than 1% in magnitude and less than 1 degree in phase across the imaging train. Reconstruction is ifftshift(ifft2(fftshift(K))), no roll.",
     "gif_subtitle": "Digital phantom, not in-vivo, not a patient. Gz is not played. No slice selection. Not MT or a quantitative fit.",
     "gif_waveform_title": "simulated .seq. Gz is not played.",
     "frames": [
@@ -441,7 +529,7 @@
   "repository_license": "MIT",
   "mrzero_license": "AGPL-3.0",
   "runtime_s": {
-    "simulation": 173.46883282700003,
-    "total": 195.521847739
+    "simulation": 434.77271724,
+    "total": 456.632696505
   }
 }
