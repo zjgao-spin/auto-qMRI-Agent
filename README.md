@@ -8,7 +8,7 @@ Educational digital-phantom demo of a Pulseq → simulation → qMRLab-style fit
 
 The loop is **pypulseq** sequences, a single-pool signal (MRzero on the circular disk, analytic spoiled GRE on the BrainWeb hero) plus a **Sled–Pike RP** two-pool model, and **qMRLab-style** fitting in Python. The maps are T1, T2, PD, MTR, MTsat, qMT, and MTV. Cite qMRLab. No qMRLab, hMRI, or other GPL source is copied. This repository is MIT; the MRzero-Core dependency is AGPL-3.0 (see [License](#license)).
 
-The figures in [Demo](#demo) are BrainWeb subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The circular WM / GM / CSF disk is the MRzero and recovery-test path. That disk is not a brain.
+The figures in [Demo](#demo) are BrainWeb subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The circular WM / GM / CSF disk is the MRzero and recovery-test path. That disk is not a brain. The [reconstruction](#reconstruction) section uses the same disk for Cartesian CG-SENSE. That section is not another quantitative map.
 
 ## Quick start
 
@@ -17,6 +17,7 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python scripts/run_demo.py --phantom brain   # BrainWeb slice (README figures)
 python scripts/run_demo.py                   # circular 32×32 + MRzero VFA/T2
+python scripts/run_recon_demo.py             # Cartesian CG-SENSE on the circular disk
 ```
 
 | Command | Phantom | VFA / MESE |
@@ -117,6 +118,39 @@ This repository is a thin Python end-to-end educational demo. It is not a replac
 | MTV | `mtv` (simplified `1 − PD`, Gaussian WM coil, shared CSF median) | Mezer et al., Nat Med 2013; not the spline pipeline |
 | qMT F, kr | `qmt_spgr` (SledPikeRP) | Sled & Pike, MRM 2001 |
 
+## Reconstruction
+
+This is not another quantitative map. It is Cartesian conjugate-gradient SENSE on the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots in the figure are the disk's CSF compartments. At this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain.
+
+The figure is one run of `python scripts/run_recon_demo.py` (seed 42). It shows the pypulseq waveform, the method, and the results together. Regenerate with that command. The waveform draws four of the 32 played TRs, ky rows 0, 32, 16, and 62, so the DC line and both edges are visible. Consecutive early lines would have almost the same phase-encode area. The acquisition itself plays every even ky row.
+
+![Cartesian CG-SENSE on the circular disk: spoiled-GRE waveform, method, and results](docs/demo_outputs/recon_cgsense_overview.png)
+
+The sequence is a non-selective 2D Cartesian spoiled GRE (flip 20°, requested TR 15 ms). The played TR is 14.99 ms because the TR fill is floored to the gradient raster. The echo time in the contrast is 2.43 ms, measured from the RF center to the ADC sample nearest kx = 0. Four synthetic complex coil maps multiply an Ernst-weighted image, `PD * sin(alpha) * Ernst(Mz) * exp(-TE/T2)`, with the same Ernst factor as the analytic VFA path. k-space is the orthonormal DFT of those coil images (`norm="ortho"`, DC at the centre). Noise is circular complex Gaussian, independent across coils and samples, at k-space SNR 30 (`rms(|k|) / sigma`, with `sigma**2 = E[|noise|**2]`). Sampled rows are every second ky row (R = 2), including DC. This is not an MRzero isochromat simulation. There is no off-resonance, no decay during the readout, and no noise correlation between coils.
+
+Both reconstructions use those synthetic sensitivities as known maps. The maps are not estimated from k-space.
+
+- **Zero-filled Roemer.** Missing lines stay zero. Each coil image is the inverse DFT, then the Roemer combination. On this Cartesian grid that is the adjoint with a sum-|S|² intensity correction. It is not the gridded initial image in Pruessmann et al. 2001, because this sampling needs no gridding.
+- **CG-SENSE.** Conjugate gradients solve EᴴE x = Eᴴ y with no Tikhonov term, no density compensation, and no preconditioner (Pruessmann et al., MRM 2001). The 1999 per-voxel SENSE unfold is not the code path.
+
+NRMSE is the magnitude error inside the disk, divided by the noiseless object magnitude. The JSON is not rounded. The figure prints four decimal places.
+
+| Reconstruction | NRMSE |
+|----------------|-------|
+| Fully sampled Roemer | 0.0085 |
+| Zero-filled Roemer | 0.3327 |
+| CG-SENSE | 0.0218 |
+
+The JSON values are 0.008493088363597611, 0.3327131589371365, and 0.02183518797733361. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 3.57×10⁻⁹ (JSON `3.57e-09`). The CG NRMSE is about 2.6 times the fully sampled noise. That gap is noise amplification from these coils on this disk. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing.
+
+At R = 3 with these coils and this noise, unregularized CG is semi-convergent. A stop at 40 iterations keeps the magnitude NRMSE below 0.2. The same normal equations at 200 iterations have an error above 1. No Tikhonov term was added to hold that case down. The figure is R = 2, where the tolerance is reached and the error stays put.
+
+This reconstruction path does not call MRzero. The repository stays MIT; the MRzero-Core dependency stays AGPL-3.0.
+
+This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021 (*CG-SENSE revisited*, the first ISMRM reproducibility challenge). That challenge reconstructed radial multi-coil in-vivo brain and heart data. Submissions differed on density compensation, Tikhonov regularization, and early stopping. This demo does not use that data, does not implement a NUFFT or gridding, and does not claim those error tables.
+
+Exact record: [`docs/demo_outputs/recon_cgsense_metrics.json`](docs/demo_outputs/recon_cgsense_metrics.json).
+
 ## Phantom parameters
 
 Circular disk (`auto_qmri/phantom.py`): WM follows the qMRLab `qmt_spgr` starting vector `F=0.16`, `kr=30 s⁻¹`, `R1f=1 s⁻¹`, `R1r=1 s⁻¹`, `T2f=30 ms`. GM and CSF use labeled example compartment values. Every CSF voxel has PD 1, so the CSF median and the CSF mean are the same.
@@ -146,6 +180,9 @@ Cite this repository as educational software, using [`CITATION.cff`](CITATION.cf
 - qMT: Sled JG, Pike GB. *Quantitative imaging of magnetization transfer exchange and relaxation properties in vivo using MRI.* Magnetic Resonance in Medicine, 2001, 46(5):923–931. [doi:10.1002/mrm.1278](https://doi.org/10.1002/mrm.1278). Spoiled-GRE signal equation: Sled JG, Pike GB, Journal of Magnetic Resonance, 2000. [doi:10.1006/jmre.2000.2059](https://doi.org/10.1006/jmre.2000.2059).
 - MTsat: Helms G, Dathe H, Kallenberg K, Dechent P. *High-resolution maps of magnetization transfer with inherent correction for RF inhomogeneity and T1 relaxation obtained from 3D FLASH MRI.* Magnetic Resonance in Medicine, 2008, 60(6):1396–1407. [doi:10.1002/mrm.21732](https://doi.org/10.1002/mrm.21732).
 - MTV: Mezer A, et al. *Quantifying the local tissue volume and composition in individual brains with magnetic resonance imaging.* Nature Medicine, 2013, 19(12):1667–1672. [doi:10.1038/nm.3390](https://doi.org/10.1038/nm.3390). This demo uses the simplified `1 − PD` step, not the full pipeline.
+- CG-SENSE: Pruessmann KP, Weiger M, Börnert P, Boesiger P. *Advances in sensitivity encoding with arbitrary k-space trajectories.* Magnetic Resonance in Medicine, 2001, 46(4):638–651. [doi:10.1002/mrm.1241](https://doi.org/10.1002/mrm.1241). The reconstruction section is the Cartesian FFT case with known sensitivities and no gridding. It is not a reproduction of the paper.
+- CG-SENSE challenge: Maier O, et al. *CG-SENSE revisited: Results from the first ISMRM reproducibility challenge.* Magnetic Resonance in Medicine, 2021, 85(4):1821–1839. [doi:10.1002/mrm.28569](https://doi.org/10.1002/mrm.28569). Not run here. The challenge data are radial in-vivo brain and heart scans.
+- Cartesian SENSE unfold, not the code path: Pruessmann KP, Weiger M, Scheidegger MB, Boesiger P. *SENSE: Sensitivity encoding for fast MRI.* Magnetic Resonance in Medicine, 1999, 42(5):952–962. [doi:10.1002/(SICI)1522-2594(199911)42:5<952::AID-MRM16>3.0.CO;2-S](https://doi.org/10.1002/(SICI)1522-2594(199911)42:5%3C952::AID-MRM16%3E3.0.CO;2-S).
 
 ## Related work from our group
 
@@ -163,10 +200,11 @@ Community Pulseq material. This repository is not course content.
 
 ## Next increments (not in this demo)
 
-Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Still not in this demo:
+Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Cartesian R = 2 CG-SENSE with known synthetic sensitivities is the [reconstruction](#reconstruction) section. Still not in this demo:
 
 - Continuous-wave, Ramani, `qmt_sirfse`, `qmt_bssfp`, ihMT, and spin-lock. A Yarnykh option exists in the fitter and is not the reported path.
 - The Mezer spline receive profile (`mtv_mrQ` spline B1−). It was not added. White matter here is a single T1, so an R1 regression inside WM is singular. A WM-only smoothing spline did not reduce design-referenced MTV error relative to the Gaussian smooth of white-matter M0, and that smooth still runs low. A two-tissue quadratic improved the circular disk and increased coil-shape error on the BrainWeb slice, so it is not used.
+- Radial and spiral CG-SENSE, gridding, density compensation, Tikhonov regularization, sensitivity estimation, and the Maier et al. 2021 radial in-vivo challenge data.
 
 ## License
 

@@ -1,4 +1,4 @@
-"""Pulse sequence design with pypulseq (exported to Pulseq .seq for MRzero)."""
+"""Pulse sequence design with pypulseq."""
 
 from __future__ import annotations
 
@@ -166,3 +166,93 @@ def build_demo_sequences(out_dir: Path) -> List[Path]:
 def tr_repetitions_for_t1(t1: float, tr: float) -> int:
     """Public helper for MRzero steady-state length."""
     return _tr_repetitions_for_t1(t1, tr)
+
+
+def cartesian_spoiled_gre(
+    n: int,
+    fov: float,
+    ky_indices: Iterable[int],
+    *,
+    tr: float = 15e-3,
+    flip_deg: float = 20.0,
+) -> pp.Sequence:
+    """Non-selective 2D Cartesian spoiled GRE for one set of phase-encode lines.
+
+    Readout samples are placed on the orthonormal FFT grid
+    ``fftshift(fftfreq(n)) * n / fov`` (cycles per metre). Phase-encode index
+    ``ky`` is the row of that shifted grid: its ky is ``(ky - n/2) / fov``.
+    A half-dwell shift on the prephaser is what puts the ADC samples on that
+    grid rather than halfway between bins.
+
+    The sequence is the acquisition waveform for the Cartesian CG-SENSE demo.
+    It is not an MRzero simulation input in that demo.
+    """
+    if n < 2 or n % 2 != 0:
+        raise ValueError(f"n must be an even integer >= 2, got {n}")
+    system = _system()
+    seq = pp.Sequence(system)
+    deltak = 1.0 / float(fov)
+    gx = pp.make_trapezoid(
+        channel="x", flat_area=float(n) * deltak, flat_time=2.56e-3, system=system
+    )
+    adc = pp.make_adc(
+        num_samples=int(n), duration=gx.flat_time, delay=gx.rise_time, system=system
+    )
+    # Without the extra half-bin, sample centers fall at (i - n/2 + 0.5) / fov.
+    pre_area = -float(gx.area) / 2.0 - 0.5 * deltak
+    gx_pre = pp.make_trapezoid(channel="x", area=pre_area, duration=1.0e-3, system=system)
+    gx_rew_area = -(pre_area + float(gx.area))
+    gz_spoil = pp.make_trapezoid(channel="z", area=800, duration=1.0e-3, system=system)
+    raster = float(system.grad_raster_time)
+
+    rf_probe = _rf_block(np.deg2rad(float(flip_deg)), system)
+    gx_rew_probe = pp.make_trapezoid(
+        channel="x", area=gx_rew_area, duration=1.0e-3, system=system
+    )
+    fixed = (
+        float(pp.calc_duration(rf_probe))
+        + float(pp.calc_duration(gx_pre))
+        + float(pp.calc_duration(gx, adc))
+        + float(pp.calc_duration(gx_rew_probe, gz_spoil))
+    )
+    remain = float(tr) - fixed
+    if remain < raster:
+        raise ValueError(
+            f"TR {tr * 1e3:.2f} ms is shorter than the Cartesian GRE blocks ({fixed * 1e3:.2f} ms)."
+        )
+    remain = float(np.floor(remain / raster) * raster)
+    remain = max(remain, raster)
+
+    indices = [int(k) for k in ky_indices]
+    for ky_index in indices:
+        if ky_index < 0 or ky_index >= n:
+            raise ValueError(f"ky index {ky_index} is outside 0..{n - 1}")
+        rf = _rf_block(np.deg2rad(float(flip_deg)), system)
+        gy_area = (float(ky_index) - n / 2.0) * deltak
+        gy = pp.make_trapezoid(channel="y", area=gy_area, duration=1.0e-3, system=system)
+        gx_rew = pp.make_trapezoid(channel="x", area=gx_rew_area, duration=1.0e-3, system=system)
+        gy_rew = pp.make_trapezoid(channel="y", area=-gy_area, duration=1.0e-3, system=system)
+        seq.add_block(rf)
+        seq.add_block(gx_pre, gy)
+        seq.add_block(gx, adc)
+        seq.add_block(gx_rew, gy_rew, gz_spoil)
+        seq.add_block(pp.make_delay(remain))
+    return seq
+
+
+def adc_kspace_cycles(seq: pp.Sequence) -> np.ndarray:
+    """ADC k-space samples in cycles/m, shape (3, n_samples), from pypulseq."""
+    out = seq.calculate_kspace(output_as_dict=True)
+    return np.asarray(out["k_traj_adc"], dtype=np.float64)
+
+
+def echo_time_s(seq: pp.Sequence, n: int) -> float:
+    """Time from the first RF center to the ADC sample closest to kx = 0."""
+    out = seq.calculate_kspace(output_as_dict=True)
+    k = np.asarray(out["k_traj_adc"], dtype=np.float64)
+    t_adc = np.asarray(out["t_adc"], dtype=np.float64)
+    t_ex = np.asarray(out["t_excitation"], dtype=np.float64)
+    if k.shape[1] < n or t_ex.size == 0:
+        raise ValueError("sequence has no excitation or fewer ADC samples than n")
+    nearest = int(np.argmin(np.abs(k[0, :n])))
+    return float(t_adc[nearest] - t_ex[0])
