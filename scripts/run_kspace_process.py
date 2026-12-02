@@ -5,10 +5,11 @@ One MRzero-Core phase-graph simulation (point isochromats) of a 2D spoiled
 GRE. The figure and the GIF show the pypulseq waveform of that .seq, the
 grayscale k-space in acquisition order, and the partial Cartesian IFFT.
 
-The object is BrainWeb subject 04, mid-axial z=182, integer-strided from the
-216×180 processed hero grid. It is a digital phantom. It is not in-vivo and
-not a patient. Gz is not played. This is not a quantitative fit and not an
-MT, MTR, MTsat, or qMT path.
+The object is BrainWeb subject 04, mid-axial z=182, on the 216×180 processed
+hero grid (1.0 mm, no further stride, no interpolation). It is not the native
+0.5 mm volume. It is a digital phantom. It is not in-vivo and not a patient.
+Gz is not played. This is not a quantitative fit and not an MT, MTR, MTsat,
+or qMT path.
 
 Pillow writes the GIF. It is not in requirements.txt. The committed GIF was
 written with the Pillow that was installed for that run.
