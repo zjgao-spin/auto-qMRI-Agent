@@ -1,8 +1,9 @@
 """Centric Cartesian spoiled GRE, one MRzero spatial simulation, partial IFFT.
 
-The object is BrainWeb subject 04, mid-axial z = 182, on an integer-stride
-copy of the 216×180 processed hero grid. This is a digital phantom. It is
-not in-vivo, not a patient, and not a clinical diagnostic tool.
+The object is BrainWeb subject 04, mid-axial z = 182, on the 216×180
+processed hero grid (1.0 mm). That grid is not the native 0.5 mm volume.
+This is a digital phantom. It is not in-vivo, not a patient, and not a
+clinical diagnostic tool.
 
 One ``VoxelGridPhantom`` of point isochromats is simulated with
 ``compute_graph`` and ``execute_graph``. Each animation frame keeps the
@@ -37,8 +38,14 @@ from auto_qmri.recon.brainweb_cgsense import (
 )
 
 DEMO_SEED = 42
-DEMO_FACTOR = 2
-DEMO_N_DUMMY = 72
+# Factor 1 keeps the 216×180 processed grid (1.0 mm). Factor 2 is the older
+# 108×90 stride and is still a valid call of ``stride_brainweb``.
+DEMO_FACTOR = 1
+# CSF T2 is about 0.33 s. A point isochromat is not nulled by the crusher
+# (see ``spoiler_duration`` / the metrics note), so the echo keeps moving
+# for a few hundred TRs. 433 is the count at which an isocenter CSF point
+# stays still across the imaging train that follows. WM and GM settle sooner.
+DEMO_N_DUMMY = 433
 DEMO_FLIP_DEG = 30.0
 DEMO_TR_S = 15e-3
 DEMO_RF_SPOIL_DEG = 117.0
@@ -46,6 +53,9 @@ DEMO_SPOIL_FOVS = 2.0
 DEMO_T2DASH_S = 10.0
 DEMO_PD_THRESHOLD = 1e-6
 READOUT_FLAT_TARGET_S = 2.56e-3
+# The 2 mm crusher fits in 1.2 ms. A finer voxel doubles the moment of a
+# two-cycle crusher, so the lobe is lengthened up to what the gradient can play.
+SPOIL_MIN_DURATION_S = 1.2e-3
 MAX_STATE_COUNT = 2000
 MIN_STATE_MAG = 1e-5
 MIN_EMITTED_SIGNAL = 1e-6
@@ -101,6 +111,40 @@ def ky_offsets(order: np.ndarray, ny: int) -> np.ndarray:
     return np.asarray(order, dtype=np.int64) - int(ny) // 2
 
 
+def spoiler_duration(area: float, system: pp.Opts, minimum_s: float = SPOIL_MIN_DURATION_S) -> float:
+    """Trapezoid length that can carry ``area`` and is at least ``minimum_s``.
+
+    Units of ``area`` are cycles/m, the same units ``make_trapezoid`` uses.
+    The length is rounded up to the gradient raster. A requested TR of 15 ms
+    still closes if the extra length fits in the TR delay.
+    """
+    from pypulseq.make_trapezoid import calculate_shortest_params_for_area
+
+    _amplitude, rise, flat, fall = calculate_shortest_params_for_area(
+        abs(float(area)),
+        float(system.max_slew),
+        float(system.max_grad),
+        float(system.grad_raster_time),
+    )
+    raster = float(system.grad_raster_time)
+    duration = max(float(minimum_s), float(rise + flat + fall))
+    steps = int(np.ceil((duration / raster) - 1e-9))
+    return float(steps * raster)
+
+
+def spoiled_gre_ernst_echo(pd: float, t1: float, t2: float, flip_deg: float, tr: float, te: float) -> float:
+    """Analytic spoiled-GRE echo, assuming perfect spoiling.
+
+    ``PD * sin(alpha) * (1-E1) / (1-E1*cos(alpha)) * exp(-TE/T2)`` with
+    ``E1 = exp(-TR/T1)``. This is a comparison for the phase-graph echo.
+    The simulation does not replace its signal with this expression.
+    """
+    alpha = float(np.deg2rad(float(flip_deg)))
+    e1 = float(np.exp(-float(tr) / float(t1)))
+    mz = (1.0 - e1) / (1.0 - e1 * np.cos(alpha))
+    return float(pd) * float(np.sin(alpha)) * mz * float(np.exp(-float(te) / float(t2)))
+
+
 def readout_flat_time(nx: int, target_s: float = READOUT_FLAT_TARGET_S) -> float:
     """Flat-top duration whose dwell sits on both the ADC and gradient rasters.
 
@@ -147,8 +191,9 @@ def build_centric_spoiled_gre(
     includes that extra delay so the samples stay on the bins.
 
     Each TR rewinds the readout and the phase encode, then plays an
-    unbalanced Gx spoiler of ``spoil_fovs * nx / fov_x`` cycles/m. Gz is
-    not played. There is no slice-select gradient.
+    unbalanced Gx spoiler of ``spoil_fovs * nx / fov_x`` cycles/m. The
+    spoiler is at least 1.2 ms and longer when that moment does not fit
+    in 1.2 ms. Gz is not played. There is no slice-select gradient.
 
     RF spoiling is the Pulseq quadratic increment: the phase step grows by
     ``rf_spoil_deg`` every TR, and the ADC phase offset of that TR equals
@@ -174,6 +219,7 @@ def build_centric_spoiled_gre(
     amplitude = float(gx.flat_area) / float(gx.flat_time)
     pre_area = -float(gx.area) / 2.0 - 0.5 * deltak_x - amplitude * extra
     spoil_area = float(spoil_fovs) * float(nx) * deltak_x
+    spoil_dur = spoiler_duration(spoil_area, system)
     rf_probe = pp.make_block_pulse(
         np.deg2rad(float(flip_deg)),
         system=system,
@@ -188,7 +234,7 @@ def build_centric_spoiled_gre(
         channel="x", area=-(pre_area + float(gx.area)), duration=1.0e-3, system=system
     )
     gy_rew = pp.make_trapezoid(channel="y", area=0.0, duration=1.0e-3, system=system)
-    gx_spoil = pp.make_trapezoid(channel="x", area=spoil_area, duration=1.2e-3, system=system)
+    gx_spoil = pp.make_trapezoid(channel="x", area=spoil_area, duration=spoil_dur, system=system)
     fixed = (
         float(pp.calc_duration(rf_probe))
         + float(pp.calc_duration(gx_pre, gy_probe))
@@ -246,7 +292,7 @@ def build_centric_spoiled_gre(
             ),
             pp.make_trapezoid(channel="y", area=-gy_area, duration=1.0e-3, system=system),
         )
-        seq.add_block(pp.make_trapezoid(channel="x", area=spoil_area, duration=1.2e-3, system=system))
+        seq.add_block(pp.make_trapezoid(channel="x", area=spoil_area, duration=spoil_dur, system=system))
         seq.add_block(pp.make_delay(remain))
         rf_inc = (rf_inc + inc) % two_pi
         rf_phase = (rf_phase + rf_inc) % two_pi
@@ -469,6 +515,21 @@ def stride_brainweb(factor: int) -> dict:
     voxel_mm = float(processing["voxel_mm"]) * factor
     row_last = 0 if out_ny == 0 else (out_ny - 1) * factor
     col_last = 0 if out_nx == 0 else (out_nx - 1) * factor
+    if factor == 1:
+        stride = (
+            f"Every voxel of the {ny}×{nx} processed grid is kept. "
+            "There is no further stride. Nothing is averaged and nothing is interpolated. "
+            f"The matrix is that {out_ny}×{out_nx} grid, voxel {voxel_mm:g} mm. "
+            "It is not the native 0.5 mm volume."
+        )
+    else:
+        stride = (
+            f"Every {factor} voxels of the {ny}×{nx} processed grid, starting at index 0. "
+            f"Kept rows are 0, {factor}, …, {row_last}. "
+            f"Kept columns are 0, {factor}, …, {col_last}. "
+            "The skipped voxels are not copied and are not averaged in. "
+            "This is not an interpolation."
+        )
     info = {
         "source_file": processing["source_file"],
         "source": processing["source"],
@@ -491,13 +552,7 @@ def stride_brainweb(factor: int) -> dict:
         "further_downsample_factor": factor,
         "interpolation": "none",
         "averaging": "none",
-        "stride": (
-            f"Every {factor} voxels of the {ny}×{nx} processed grid, starting at index 0. "
-            f"Kept rows are 0, {factor}, …, {row_last}. "
-            f"Kept columns are 0, {factor}, …, {col_last}. "
-            "Odd indices are not copied and are not averaged in. "
-            "This is not an interpolation."
-        ),
+        "stride": stride,
         "matrix_ny": int(out_ny),
         "matrix_nx": int(out_nx),
         "voxel_mm": voxel_mm,
@@ -619,9 +674,170 @@ def run_encoded_gre(
         "voxel_m_x": float(voxel_m_x),
         "flip_deg": float(flip_deg),
         "tr_requested_s": float(tr),
+        "spoil_duration_s": spoiler_duration(
+            DEMO_SPOIL_FOVS * float(nx) / fov_x, mrzero_system()
+        ),
         "seed": int(seed),
         "labels": np.asarray(labels_yx),
         "pd": np.asarray(pd_yx, dtype=np.float32),
+    }
+
+
+def _kx0_index(nx: int) -> int:
+    return int(np.argmin(np.abs(np.fft.fftshift(np.fft.fftfreq(int(nx))))))
+
+
+def isocenter_steady_probe(
+    pd_yx: np.ndarray,
+    t1_yx: np.ndarray,
+    t2_yx: np.ndarray,
+    labels_yx: np.ndarray,
+    *,
+    voxel_m_y: float,
+    voxel_m_x: float,
+    n_dummy: int,
+    n_lines: int,
+    flip_deg: float,
+    tr: float,
+    seed: int,
+    seq_path: Path,
+) -> dict:
+    """Echo of one point isochromat at the isocenter, ky = 0 on every TR.
+
+    The crusher adds no phase at the origin, so this is the slow case: only
+    T2 and quadratic RF spoiling eat the residual transverse magnetization.
+    The reported window is the ``n_lines`` TRs that follow ``n_dummy``.
+    """
+    ny, nx = pd_yx.shape
+    if voxel_m_y != voxel_m_x:
+        raise ValueError("the steady-state probe expects square voxels")
+    y, x = ny // 2, nx // 2
+    order = np.full(int(n_dummy) + int(n_lines), ny // 2, dtype=np.int64)
+    tissues = {}
+    for name, value in (("GM", 1), ("WM", 2), ("CSF", 3)):
+        selected = np.asarray(labels_yx) == value
+        if not np.any(selected):
+            continue
+        pd_med = float(np.median(np.asarray(pd_yx)[selected]))
+        t1_med = float(np.median(np.asarray(t1_yx)[selected]))
+        t2_med = float(np.median(np.asarray(t2_yx)[selected]))
+        grid_pd = np.zeros((ny, nx), dtype=np.float32)
+        grid_t1 = np.ones((ny, nx), dtype=np.float32)
+        grid_t2 = np.full((ny, nx), np.float32(0.1), dtype=np.float32)
+        grid_labels = np.zeros((ny, nx), dtype=np.int32)
+        grid_pd[y, x] = np.float32(pd_med)
+        grid_t1[y, x] = np.float32(t1_med)
+        grid_t2[y, x] = np.float32(t2_med)
+        grid_labels[y, x] = value
+        seq = build_centric_spoiled_gre(
+            nx,
+            ny,
+            nx * float(voxel_m_x),
+            ny * float(voxel_m_y),
+            order,
+            n_dummy=0,
+            tr=tr,
+            flip_deg=flip_deg,
+        )
+        seq_path = Path(seq_path)
+        seq.write(str(seq_path))
+        probes = _tissue_probes(grid_t1, grid_t2, grid_labels)
+        data, mrseq, _phantom = simulate_lines(
+            seq_path,
+            grid_pd,
+            grid_t1,
+            grid_t2,
+            voxel_m_y=voxel_m_y,
+            voxel_m_x=voxel_m_x,
+            seed=seed,
+        )
+        signal, notes, _n_states = execute_phase_graph(mrseq, data, probes)
+        lines = _signal_to_lines(signal, 0, order.size, nx)
+        echo = lines[:, _kx0_index(nx)]
+        window = echo[int(n_dummy) : int(n_dummy) + int(n_lines)]
+        magnitude = np.abs(window)
+        phase = np.unwrap(np.angle(window))
+        reread = pp.Sequence(mrzero_system())
+        reread.read(str(seq_path))
+        grid = acquisition_k_errors(
+            reread,
+            nx=nx,
+            ny=ny,
+            fov_x=nx * float(voxel_m_x),
+            fov_y=ny * float(voxel_m_y),
+            order=order,
+            n_dummy=0,
+        )
+        bin_x = 1.0 / (nx * float(voxel_m_x))
+        if grid["kx_err_per_m"] > 1e-3 * bin_x or grid["kz_max_abs_per_m"] > 1e-6:
+            raise RuntimeError(f"isocenter probe is off the FFT grid: {grid}")
+        played = float(reread.duration()[0]) / float(order.size)
+        formula = spoiled_gre_ernst_echo(pd_med, t1_med, t2_med, flip_deg, played, grid["te_s"])
+        mean = float(np.mean(magnitude))
+        tissues[name] = {
+            "PD": pd_med,
+            "T1": t1_med,
+            "T2": t2_med,
+            "echo_mean": mean,
+            "echo_ptp_over_mean": float(np.ptp(magnitude) / mean),
+            "phase_ptp_deg": float(np.rad2deg(np.ptp(phase))),
+            "ernst_formula": formula,
+            "echo_over_ernst": float(mean / formula),
+            "played_tr_s": played,
+            "te_s": float(grid["te_s"]),
+            "prepass_warnings": notes,
+            "placement": (
+                "One point isochromat at voxel index (ny/2, nx/2), which the "
+                "centered affine puts at the isocenter. Every TR is ky = 0. "
+                "PD, T1, and T2 are the medians of that label on the simulated grid."
+            ),
+        }
+    if set(tissues) != {"GM", "WM", "CSF"}:
+        raise RuntimeError(f"steady-state probe missing a tissue: {sorted(tissues)}")
+    worst = max(tissues.values(), key=lambda item: item["echo_ptp_over_mean"])
+    return {
+        "tissues": tissues,
+        "window": (
+            f"The window is the {n_lines} TRs after {n_dummy} leading ky = 0 TRs. "
+            "Those leading TRs are the dummy count used for imaging."
+        ),
+        "worst_echo_ptp_over_mean": float(worst["echo_ptp_over_mean"]),
+        "worst_phase_ptp_deg": float(
+            max(item["phase_ptp_deg"] for item in tissues.values())
+        ),
+    }
+
+
+def ernst_comparison(pd_yx, t1_yx, t2_yx, labels_yx, image, flip_deg, tr, te) -> dict:
+    """Voxelwise analytic spoiled GRE versus the simulated magnitude."""
+    pd_yx = np.asarray(pd_yx, dtype=np.float64)
+    t1_yx = np.asarray(t1_yx, dtype=np.float64)
+    t2_yx = np.asarray(t2_yx, dtype=np.float64)
+    labels = np.asarray(labels_yx)
+    brain = labels > 0
+    t1_safe = np.where(brain, np.maximum(t1_yx, 1e-6), 1.0)
+    t2_safe = np.where(brain, np.maximum(t2_yx, 1e-6), 1.0)
+    alpha = float(np.deg2rad(float(flip_deg)))
+    e1 = np.exp(-float(tr) / t1_safe)
+    mz = (1.0 - e1) / (1.0 - e1 * np.cos(alpha))
+    ernst = pd_yx * np.sin(alpha) * mz * np.exp(-float(te) / t2_safe)
+    ernst = np.where(brain, ernst, 0.0)
+    magnitude = np.abs(image)
+    denom = float(np.linalg.norm(ernst[brain]))
+    nrmse = float(np.linalg.norm(magnitude[brain] - ernst[brain]) / denom)
+    return {
+        "expression": (
+            "PD * sin(alpha) * (1-E1)/(1-E1*cos(alpha)) * exp(-TE/T2), "
+            "E1 = exp(-played_TR/T1). Perfect spoiling is assumed. "
+            "Background and unlabeled voxels are 0."
+        ),
+        "nrmse_inside_brain_mask": nrmse,
+        "tissue_mean_ernst": tissue_means(ernst, labels),
+        "note": (
+            "This map is a comparison only. The committed image is the "
+            "phase-graph IFFT. It is not replaced by this expression, and "
+            "the comparison is not a T1 or proton-density fit."
+        ),
     }
 
 
@@ -632,7 +848,7 @@ def run_brainweb_kspace_process(
     seed: int = DEMO_SEED,
     seq_path: Path,
 ) -> dict:
-    """The committed demo: stride of the hero slice, one spatial simulation."""
+    """The committed demo: processed hero grid, one spatial simulation."""
     grid = stride_brainweb(factor)
     pd = np.array(grid["pd"], dtype=np.float32, copy=True)
     # The loader paints T1 only where a tissue fraction exceeds 0.01. A voxel
@@ -661,6 +877,60 @@ def run_brainweb_kspace_process(
     )
     result["mask"] = grid["mask"]
     result["pd"] = pd
+    probe_path = Path(seq_path).with_name(Path(seq_path).stem + "_probe.seq")
+    try:
+        probe = isocenter_steady_probe(
+            pd,
+            grid["t1"],
+            grid["t2"],
+            grid["labels"],
+            voxel_m_y=result["voxel_m_y"],
+            voxel_m_x=result["voxel_m_x"],
+            n_dummy=int(n_dummy),
+            n_lines=int(result["order"].size),
+            flip_deg=result["flip_deg"],
+            tr=result["tr_requested_s"],
+            seed=seed,
+            seq_path=probe_path,
+        )
+    finally:
+        probe_path.unlink(missing_ok=True)
+    for item in probe["tissues"].values():
+        # The two sequences are the same blocks; subtraction noise is ~1e-16 s.
+        tr_ok = abs(item["played_tr_s"] - result["played_tr_s"]) <= 1e-12
+        te_ok = abs(item["te_s"] - result["grid"]["te_s"]) <= 1e-12
+        if not tr_ok or not te_ok:
+            raise RuntimeError(
+                "isocenter probe timing does not match the imaging sequence: "
+                f"TR {item['played_tr_s']} vs {result['played_tr_s']}, "
+                f"TE {item['te_s']} vs {result['grid']['te_s']}"
+            )
+        if item["prepass_warnings"]:
+            raise RuntimeError(f"isocenter probe prepass warnings: {item['prepass_warnings']}")
+    result["steady_probe"] = probe
+    result["ernst_comparison"] = ernst_comparison(
+        pd,
+        grid["t1"],
+        grid["t2"],
+        grid["labels"],
+        result["image"],
+        result["flip_deg"],
+        result["played_tr_s"],
+        result["grid"]["te_s"],
+    )
+    if probe["worst_echo_ptp_over_mean"] < 0.01 and probe["worst_phase_ptp_deg"] < 1.0:
+        result["steady_clause"] = (
+            "After these dummies, an isocenter point isochromat of GM, WM, or CSF "
+            "changes by less than 1% in magnitude and less than 1 degree in phase "
+            "across the imaging train. "
+        )
+    else:
+        result["steady_clause"] = (
+            "After these dummies the isocenter echo is not yet still: the largest "
+            f"magnitude change across the imaging train is "
+            f"{probe['worst_echo_ptp_over_mean']:.4g} of the mean and the largest "
+            f"phase change is {probe['worst_phase_ptp_deg']:.4g} degrees. "
+        )
     return result
 
 
@@ -789,21 +1059,34 @@ def honesty_note(result: dict) -> str:
     processing = result["processing"]
     ny = processing["matrix_ny"]
     nx = processing["matrix_nx"]
+    factor = int(processing["further_downsample_factor"])
+    if factor == 1:
+        grid = (
+            f"on this {ny}×{nx} processed grid (further downsample factor 1, "
+            f"voxel {processing['voxel_mm']:g} mm, no interpolation; "
+            f"not the native 0.5 mm volume and not the stored "
+            f"{processing['stored_shape_anterior_up'][0]}×"
+            f"{processing['stored_shape_anterior_up'][1]} slice)"
+        )
+    else:
+        grid = (
+            f"on this {ny}×{nx} grid: integer stride {factor} "
+            f"of the {processing['processed_shape_216'][0]}×{processing['processed_shape_216'][1]} "
+            f"processed slice (stored {processing['stored_shape_anterior_up'][0]}×"
+            f"{processing['stored_shape_anterior_up'][1]} after in-plane subsample "
+            f"{processing['inplane_subsample']}), voxel {processing['voxel_mm']:g} mm, "
+            f"no interpolation"
+        )
     return (
         f"Educational digital-phantom demo. BrainWeb subject 04, mid-axial z=182, "
-        f"on this {ny}×{nx} grid: integer stride {processing['further_downsample_factor']} "
-        f"of the {processing['processed_shape_216'][0]}×{processing['processed_shape_216'][1]} "
-        f"processed slice (stored {processing['stored_shape_anterior_up'][0]}×"
-        f"{processing['stored_shape_anterior_up'][1]} after in-plane subsample "
-        f"{processing['inplane_subsample']}), voxel {processing['voxel_mm']:g} mm, "
-        f"no interpolation. Not in-vivo, not a patient, not a clinical diagnostic tool. "
+        f"{grid}. Not in-vivo, not a patient, not a clinical diagnostic tool. "
         f"One MRzero-Core phase-graph simulation of point isochromats "
         f"(compute_graph + execute_graph). Single contrast. Not MT, MTR, MTsat, or qMT, "
         f"and not a quantitative fit. Gz is not played. The RF is one instantaneous "
         f"rotation; there is no slice selection. "
         f"{result['n_dummy']} dummy TRs (ky = 0) are simulated and are not in the animation. "
-        f"CSF is not fully in steady state. Reconstruction is "
-        f"ifftshift(ifft2(fftshift(K))), no roll."
+        f"{result.get('steady_clause', '')}"
+        f"Reconstruction is ifftshift(ifft2(fftshift(K))), no roll."
     )
 
 
@@ -866,7 +1149,7 @@ def render_keyframe(path: Path, result: dict) -> dict[str, str]:
         va="bottom",
         ha="left",
     )
-    fig.subplots_adjust(left=0.03, right=0.99, top=0.91, bottom=0.18)
+    fig.subplots_adjust(left=0.03, right=0.99, top=0.91, bottom=0.20)
     fig.savefig(path, dpi=120)
     plt.close(fig)
     return {
@@ -1006,12 +1289,15 @@ def metrics_document(result: dict, captions: dict[str, str]) -> dict:
             "B0_Hz": 0.0,
             "nyquist_per_m": result["nyquist_per_m"],
             "nyquist_note": (
-                "MRzero sets the phase-graph Nyquist frequency to 1/(2 * voxel size) "
-                "from the affine. That is the edge of this Cartesian grid. "
-                "Configurations past it are not kept, so the unbalanced Gx spoiler "
-                "(two full readout widths, past that frequency) drops residual "
-                "transverse states instead of dephasing them inside a voxel. "
-                "Point isochromats have no intra-voxel dephasing of their own."
+                "MRzero records 1/(2 * voxel size) as the phase-graph Nyquist "
+                "frequency. States past that frequency are still kept. On a point "
+                "isochromat the dephasing factor is 1 at every k, so a state "
+                "outside the Cartesian grid still emits. The Gx spoiler is two "
+                "readout widths, which is two cycles per voxel. A point isochromat "
+                "has no width, so that lobe only adds a phase k·r. At the isocenter "
+                "the phase is zero. Residual transverse magnetization then dies by "
+                "T2 and by the quadratic RF spoil. CSF T2 is about 0.33 s, so that "
+                "takes several hundred dummy TRs. The prepass did not drop those states."
             ),
             "diffusion": result["diffusion_clamp_note"],
             "noise": "none",
@@ -1042,9 +1328,12 @@ def metrics_document(result: dict, captions: dict[str, str]) -> dict:
                 "the -i in its excitation operator."
             ),
             "spoil_gx_fovs": DEMO_SPOIL_FOVS,
+            "spoil_duration_s": result["spoil_duration_s"],
             "spoil": (
                 "After the readout and phase-encode rewinds, an unbalanced Gx lobe of "
-                "2 * nx / fov_x cycles/m is not rewound. Gz is not played."
+                "2 * nx / fov_x cycles/m is not rewound. Its duration is the longer of "
+                "1.2 ms and the shortest trapezoid that can carry that area "
+                "(JSON spoil_duration_s). Gz is not played."
             ),
             "gz": "not played",
             "slice_selection": "none",
@@ -1068,15 +1357,22 @@ def metrics_document(result: dict, captions: dict[str, str]) -> dict:
             "image_vmax": float(np.max(magnitude)),
             "unacquired_lines": "zero in K, so they sit on the log floor",
         },
-        "steady_state": (
-            "Dummy TRs are the DC line, with an ADC, simulated and then discarded. "
-            "On a single white-matter point isochromat the echo is near the Ernst "
-            "magnitude after these dummies and its phase has stopped drifting. "
-            "Gray matter is close. CSF (T2 about 0.33 s) is not in a steady echo: "
-            "its magnitude and phase still move across the imaging train, so the "
-            "ventricles are not an Ernst-dark T1-weighted contrast. "
-            "T2 decay during the readout stays in the signal. The IFFT does not remove it."
-        ),
+        "steady_state": {
+            "note": (
+                "Dummy TRs are the DC line, with an ADC, simulated and then discarded. "
+                "They are not in the animation. The probe below is a separate "
+                "one-voxel run with the same block timings and ky = 0 on every TR, "
+                "so the crusher phase at the isocenter is zero. The window is the "
+                "imaging-train length after those dummies. "
+                "T2 decay during the readout stays in the signal. The IFFT does not remove it. "
+                "The analytic Ernst expression assumes perfect spoiling. The ratio "
+                "echo_over_ernst is the simulated mean divided by that expression. "
+                "A ratio other than 1 is the phase-graph steady state, not a failed dummy count, "
+                "when echo_ptp_over_mean and phase_ptp_deg are small."
+            ),
+            "probe": result["steady_probe"],
+        },
+        "ernst_comparison": result["ernst_comparison"],
         "tissue_mean_magnitude": means,
         "magnitude_sha256": magnitude_sha256(result["image"]),
         "kspace_magnitude_sha256": magnitude_sha256(result["kspace"]),

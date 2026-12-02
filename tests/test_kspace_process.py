@@ -1,6 +1,6 @@
-"""Centric k-space filling on a strided BrainWeb slice.
+"""Centric k-space filling on the processed BrainWeb slice.
 
-The 108×90 figure is locked by hash. A 16×16 point isochromat is the live
+The 216×180 figure is locked by hash. A 16×16 point isochromat is the live
 MRzero check that the IFFT peak is the voxel that was simulated.
 """
 
@@ -27,6 +27,7 @@ from auto_qmri.kspace_process import (
     mrzero_system,
     readout_flat_time,
     run_encoded_gre,
+    spoiler_duration,
     stride_brainweb,
 )
 from tests.test_demo_preview import gif_frame_delays_cs
@@ -41,9 +42,9 @@ METRICS = OUT / "kspace_process_brainweb_metrics.json"
 # Byte locks of the files this increment commits. A later regeneration has to
 # update both the files and these digests together.
 OUTPUT_SHA256 = {
-    "docs/demo_outputs/kspace_process_brainweb.gif": "134debf2e67f2be9fc0d79117aab9e3bc24ea76d487dde33e1d4ae9e46af1ee2",
-    "docs/demo_outputs/kspace_process_brainweb_keyframes.png": "5622bf519222aa441d7c73c95b037dec471dd4c86d546bb63198b16bcd0008b8",
-    "docs/demo_outputs/kspace_process_brainweb_metrics.json": "f5c19974c5a4ae8348ab32d7a85ea731fb69336ef9f6ef97fc01319b808134d7",
+    "docs/demo_outputs/kspace_process_brainweb.gif": "de572c689737c574e0678e4db9d3319b52df5b7bdbc9cc2bd3360974d5816cc2",
+    "docs/demo_outputs/kspace_process_brainweb_keyframes.png": "8d477b97653336c0af7bb9a1733efd48c5e71b0774a4cc2607d07b2c444d6c00",
+    "docs/demo_outputs/kspace_process_brainweb_metrics.json": "c0d05b36f41ccb864fb1a8cc11bf1bba4c82807ad9ea219a25d89b6c67935d2d",
 }
 
 # Independent copy of the qMRI hero lock. The module constant is checked
@@ -67,6 +68,11 @@ def test_centric_order_starts_at_dc_and_ends_on_the_unpaired_negative_line():
     assert order[-1] == 0
     assert set(order.tolist()) == set(range(108))
     assert round(readout_flat_time(90) * 1e6) == 2520
+    order_216 = centric_linear_indices(216)
+    offsets_216 = ky_offsets(order_216, 216)
+    assert offsets_216[0] == 0
+    assert offsets_216[-1] == -108
+    assert round(readout_flat_time(180) * 1e6) == 2520
 
 
 def test_partial_kspace_uses_the_full_acquisition_floor_and_the_ifft_does_not_roll():
@@ -90,10 +96,13 @@ def test_partial_kspace_uses_the_full_acquisition_floor_and_the_ifft_does_not_ro
 
 
 def test_brainweb_sequence_adc_is_on_the_fft_grid_and_gz_is_absent(tmp_path):
-    ny, nx = 108, 90
-    fov_y, fov_x = 0.216, 0.18
+    committed = json.loads(METRICS.read_text())
+    protocol = committed["protocol"]
+    ny, nx = int(protocol["matrix_ny"]), int(protocol["matrix_nx"])
+    fov_y, fov_x = float(protocol["fov_y_m"]), float(protocol["fov_x_m"])
+    n_dummy = int(protocol["n_dummy"])
     order = centric_linear_indices(ny)
-    seq = build_centric_spoiled_gre(nx, ny, fov_x, fov_y, order, n_dummy=72)
+    seq = build_centric_spoiled_gre(nx, ny, fov_x, fov_y, order, n_dummy=n_dummy)
     path = tmp_path / "centric.seq"
     seq.write(str(path))
     ok, errors = seq.check_timing()
@@ -101,35 +110,46 @@ def test_brainweb_sequence_adc_is_on_the_fft_grid_and_gz_is_absent(tmp_path):
     reread = pp.Sequence(mrzero_system())
     reread.read(str(path))
     grid = acquisition_k_errors(
-        reread, nx=nx, ny=ny, fov_x=fov_x, fov_y=fov_y, order=order, n_dummy=72
+        reread, nx=nx, ny=ny, fov_x=fov_x, fov_y=fov_y, order=order, n_dummy=n_dummy
     )
-    committed = json.loads(METRICS.read_text())
     assert grid["kx_err_per_m"] == committed["trajectory"]["kx_err_per_m"]
     assert grid["ky_err_per_m"] == committed["trajectory"]["ky_err_per_m"]
     assert grid["kz_max_abs_per_m"] == 0.0
-    assert grid["te_s"] == committed["protocol"]["te_s"]
+    assert grid["te_s"] == protocol["te_s"]
     duration = float(reread.duration()[0])
-    played = duration / (72 + ny)
-    assert played == committed["protocol"]["played_tr_s"]
+    played = duration / (n_dummy + ny)
+    assert played == protocol["played_tr_s"]
+    # Six events per TR: RF, prephaser, readout, rewind, spoiler, delay.
+    spoil = reread.get_block(5)
+    assert abs(float(pp.calc_duration(spoil)) - protocol["spoil_duration_s"]) < 1e-12
+    assert spoiler_duration(2.0 * nx / fov_x, mrzero_system()) == protocol["spoil_duration_s"]
     wave, *_ = reread.waveforms_and_times(append_RF=True)
     gz = np.asarray(wave[2])
     assert gz.shape[-1] == 0 or not np.any(np.abs(gz[1]) > 0)
 
 
-def test_stride_of_the_processed_slice_is_108_by_90_without_interpolation():
-    grid = stride_brainweb(2)
+def test_stride_of_the_processed_slice_keeps_the_216_by_180_grid_without_interpolation():
+    coarse = stride_brainweb(2)
+    coarse_info = coarse["processing"]
+    assert coarse["pd"].shape == (108, 90)
+    assert coarse_info["further_downsample_factor"] == 2
+    assert coarse_info["voxel_mm"] == 2.0
+    assert "skipped voxels are not copied" in coarse_info["stride"]
+    grid = stride_brainweb(1)
     info = grid["processing"]
-    assert grid["pd"].shape == (108, 90)
-    assert info["further_downsample_factor"] == 2
+    assert grid["pd"].shape == (216, 180)
+    assert info["further_downsample_factor"] == 1
     assert info["interpolation"] == "none"
     assert info["averaging"] == "none"
-    assert info["voxel_mm"] == 2.0
+    assert info["voxel_mm"] == 1.0
     assert info["processed_shape_216"] == [216, 180]
     assert info["stored_shape_anterior_up"] == [217, 181]
     assert info["inplane_subsample"] == 2
     assert info["fov_y_m"] == 0.216
     assert info["fov_x_m"] == 0.18
-    center = grid["labels"][20:80, 20:70]
+    assert "no further stride" in info["stride"]
+    assert "not the native 0.5 mm volume" in info["stride"]
+    center = grid["labels"][40:160, 40:140]
     for label in (1, 2, 3):
         assert np.any(center == label)
 
@@ -176,19 +196,34 @@ def test_committed_outputs_match_their_locks_and_the_gif_loops():
     width, height = struct.unpack_from("<HH", data, 6)
     assert (width, height) == (1140, 450)
     delays = gif_frame_delays_cs(data)
-    assert delays == [8] * 108
+    assert delays == [8] * 216
     assert b"NETSCAPE2.0\x03\x01\x00\x00\x00" in data
     committed = json.loads(METRICS.read_text())
-    assert committed["magnitude_sha256"] == "37373bc0c25f8cbec570c6886f4bfa4f427dad844af6be0363ca2d7044ec82b6"
-    assert committed["kspace_magnitude_sha256"] == "0c4c304e0db48be3954822c1317b271b180997ff045485534c9803445c1760fd"
+    assert committed["magnitude_sha256"] == "8181251175c861f1a4e29d7712a7ff97bc4c87e1e62695dad7ad5c6e688d70e8"
+    assert committed["kspace_magnitude_sha256"] == "130754588cbfc407006aa79c6819f478e3c7877ba4576310187687015151e8ad"
     assert committed["mrzero"]["version"] == "1.6.1"
-    assert committed["mrzero"]["n_voxels"] == 4964
-    assert committed["mrzero"]["n_states"] == 45368
+    assert committed["mrzero"]["n_voxels"] == 19876
+    assert committed["mrzero"]["n_states"] == 140199
     assert committed["mrzero"]["prepass_warnings"] == []
-    assert committed["protocol"]["n_dummy"] == 72
+    assert committed["mrzero"]["nyquist_per_m"] == [500.0, 500.0, 500.0]
+    assert committed["protocol"]["n_dummy"] == 433
+    assert committed["protocol"]["matrix_ny"] == 216
+    assert committed["protocol"]["matrix_nx"] == 180
     assert committed["protocol"]["gz"] == "not played"
     assert committed["protocol"]["slice_selection"] == "none"
-    assert committed["processing"]["unlabeled_pd_voxels_not_simulated"] == 1
+    assert committed["processing"]["further_downsample_factor"] == 1
+    assert committed["processing"]["voxel_mm"] == 1.0
+    assert committed["processing"]["unlabeled_pd_voxels_not_simulated"] == 6
+    assert committed["display"]["image_vmin"] == 0.0
+    means = committed["tissue_mean_magnitude"]
+    assert means["background"] < 0.01 * means["GM"]
+    assert means["CSF"] < means["GM"] < means["WM"]
+    assert means["WM"] / means["CSF"] > 1.8
+    probe = committed["steady_state"]["probe"]["tissues"]
+    for name in ("GM", "WM", "CSF"):
+        assert probe[name]["echo_ptp_over_mean"] < 0.01
+        assert probe[name]["phase_ptp_deg"] < 1.0
+    assert committed["ernst_comparison"]["nrmse_inside_brain_mask"] < 0.05
     assert "not a reproduction" in committed["claim"].lower() or "Not a reproduction" in committed["claim"]
 
 
@@ -216,18 +251,27 @@ def test_readme_quotes_the_json_and_keeps_the_honesty_lines():
         assert name in ("background", "GM", "WM", "CSF")
     assert json.dumps(committed["display"]["kspace_floor"]) in section
     assert json.dumps(committed["display"]["image_vmax"]) in section
+    assert json.dumps(committed["protocol"]["spoil_duration_s"]) in section
+    assert json.dumps(committed["ernst_comparison"]["nrmse_inside_brain_mask"]) in section
+    for name, value in committed["ernst_comparison"]["tissue_mean_ernst"].items():
+        assert json.dumps(value) in section
+    for name, item in committed["steady_state"]["probe"]["tissues"].items():
+        assert json.dumps(item["echo_ptp_over_mean"]) in section
+        assert json.dumps(item["phase_ptp_deg"]) in section
+        assert json.dumps(item["echo_over_ernst"]) in section
     assert committed["magnitude_sha256"] in section
     assert committed["kspace_magnitude_sha256"] in section
     for phrase in (
-        "108×90",
         "216×180",
         "217×181",
-        "further downsample factor here is **2**",
+        "further downsample factor here is **1**",
         "no interpolation",
-        "2.0 mm",
-        "4964",
-        "72",
-        "45368",
+        "1.0 mm",
+        "not the native 0.5 mm volume",
+        "19876",
+        "433",
+        "140199",
+        "72 dummy TRs leave that echo moving",
         "seed 42",
         "python scripts/run_kspace_process.py --seed 42",
         "Gz is not played",
@@ -251,9 +295,11 @@ def test_readme_quotes_the_json_and_keeps_the_honesty_lines():
         "ifftshift(ifft2(fftshift(K)))",
         "no roll",
         "grayscale",
+        "nearest-neighbour",
         "fixed window",
-        "CSF",
-        "not in a steady echo",
+        "isocenter",
+        "less than 1% in magnitude and less than 1 degree in phase",
+        "500 cycles/m",
         "Pillow 13.0.0",
         "docs/demo_outputs/kspace_process_brainweb.gif",
         "docs/demo_outputs/kspace_process_brainweb_keyframes.png",
