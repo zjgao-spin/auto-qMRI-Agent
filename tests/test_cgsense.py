@@ -140,7 +140,8 @@ def test_r3_unregularized_cg_is_semi_convergent(demo_run):
 def test_readme_reports_the_run_and_does_not_claim_a_reproduction():
     readme = README.read_text()
     assert "已复现" not in readme
-    section = readme.split("## Reconstruction", 1)[1].split("## Phantom parameters", 1)[0]
+    reconstruction = (ROOT / "docs" / "reconstruction.md").read_text()
+    section = reconstruction.split("## Reconstruction", 1)[1].split("## Phantom parameters", 1)[0]
     committed = json.loads(METRICS.read_text())
     nrmse = committed["nrmse_magnitude_inside_disk"]
     for key in ("fully_sampled_roemer", "zero_filled_roemer", "cg_sense"):

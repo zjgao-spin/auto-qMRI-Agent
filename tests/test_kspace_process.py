@@ -368,7 +368,8 @@ def test_committed_outputs_match_their_locks_and_the_gif_loops():
 def test_readme_quotes_the_json_and_keeps_the_honesty_lines():
     readme = README.read_text()
     assert "已复现" not in readme
-    section = readme.split("## K-space filling", 1)[1].split("## Tests", 1)[0]
+    kspace = (ROOT / "docs" / "kspace-filling.md").read_text()
+    section = kspace.split("## K-space filling", 1)[1].split("## Tests", 1)[0]
     committed = json.loads(METRICS.read_text())
     played_ms = committed["protocol"]["played_tr_s"] * 1e3
     echo_ms = committed["protocol"]["te_s"] * 1e3
