@@ -198,7 +198,7 @@ def _line_step(font: ImageFont.FreeTypeFont, role: str | None = None) -> int:
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
-    """Wrap text. Blank lines in the input become empty output lines (paragraphs)."""
+    """Wrap text at word boundaries only. Blank lines become paragraph breaks."""
     lines: list[str] = []
     for paragraph in text.split("\n"):
         if paragraph.strip() == "":
@@ -208,6 +208,11 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
         words = paragraph.split()
         current = ""
         for word in words:
+            if font.getlength(word) > max_width:
+                raise SystemExit(
+                    f"Word {word!r} is wider than max_width {max_width}; "
+                    "rephrase or use a wider panel instead of breaking mid-word."
+                )
             trial = word if not current else f"{current} {word}"
             if font.getlength(trial) <= max_width:
                 current = trial
@@ -221,6 +226,46 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     if lines and lines[-1] == "":
         lines.pop()
     return lines
+
+
+def _wrap_csf_honesty_panel(
+    text: str, font: ImageFont.FreeTypeFont, max_width: int
+) -> list[str]:
+    """Wrap CSF honesty for the metrics panel; keep ``center row 91, col 85`` on one line."""
+    anchor = "center row 91, col 85"
+    if anchor not in text:
+        return _wrap(text, font, max_width)
+    before, after = text.split(anchor, 1)
+    prefix = before.rstrip()
+    suffix = anchor + after
+    if font.getlength(suffix) <= max_width:
+        lines = _wrap(prefix, font, max_width) if prefix else []
+        lines.append(suffix)
+        return lines
+    lines = _wrap(prefix, font, max_width) if prefix else []
+    lines.extend(_wrap(suffix, font, max_width))
+    return lines
+
+
+def _draw_wrapped_lines(
+    draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    x: int,
+    y: int,
+    font: ImageFont.FreeTypeFont,
+    fill: tuple[int, int, int],
+    *,
+    max_y: int,
+) -> int:
+    step = _line_step(font)
+    for line in lines:
+        if y + step > max_y:
+            raise SystemExit(
+                "Metrics panel text overflow; tighten spacing or raise the panel height."
+            )
+        draw.text((x, y), line, font=font, fill=fill, anchor="lt")
+        y += step
+    return y
 
 
 def _sha256(path: Path) -> str:
@@ -1386,6 +1431,11 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
     isolated = bool(run.get("isolated_candidate"))
     stats = run["scratch_metrics"]["stats"] if isolated else run["official"]["stats"]
     rows = metrics_rows(stats)
+    text_w = width - 16
+    csf_font = fonts["body"]
+    csf_lines = _wrap_csf_honesty_panel(run["csf_honesty"], csf_font, text_w)
+    csf_block = len(csf_lines) * _line_step(csf_font) + 8
+    max_y = height - csf_block
     y = 8
     title = (
         "Whole-slice metrics (compartment-sum run, seed 42)"
@@ -1402,10 +1452,16 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
             "White-matter F and kr R² stay undefined. These are whole-slice figures, not ROI averages."
         )
     )
-    for line in _wrap(note, fonts["body"], width - 16):
-        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
-        y += _line_step(fonts["body"])
-    y += 8
+    y = _draw_wrapped_lines(
+        draw,
+        _wrap(note, fonts["body"], text_w),
+        8,
+        y,
+        fonts["body"],
+        MUTED,
+        max_y=max_y,
+    )
+    y += 6
     cols = ("Map", "nmae", "bias", "R²")
     col_w = []
     for i, col in enumerate(cols):
@@ -1445,14 +1501,26 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
             f"fits are effective parameters. GM kr {gm_kr:.2f} /s vs literature class 16 is not "
             "single-compartment recovery failure."
         )
-        for line in _wrap(note_mixed, fonts["body"], width - 16):
-            draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
-            y += _line_step(fonts["body"])
-        y += 4
-    for line in _wrap(note2, fonts["body"], width - 16):
-        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
-        y += _line_step(fonts["body"])
-    y += 8
+        y = _draw_wrapped_lines(
+            draw,
+            _wrap(note_mixed, fonts["body"], text_w),
+            8,
+            y,
+            fonts["body"],
+            MUTED,
+            max_y=max_y,
+        )
+        y += 2
+    y = _draw_wrapped_lines(
+        draw,
+        _wrap(note2, fonts["body"], text_w),
+        8,
+        y,
+        fonts["body"],
+        MUTED,
+        max_y=max_y,
+    )
+    y += 6
     roi_header = ("Tissue", "n", "T1 (s)", "T2 (s)", "F", "kr (/s)")
     roi_rows = [roi_header]
     for name in TISSUE_ORDER:
@@ -1474,6 +1542,8 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
         )
     col_x = [8, 80, 140, 230, 320, 420]
     for i, row in enumerate(roi_rows):
+        if y + 20 > max_y:
+            raise SystemExit("Metrics ROI table overflow before CSF honesty line.")
         font = fonts["table_b"] if i == 0 else fonts["table"]
         for cx, val in zip(col_x, row):
             draw.text((cx, y), val, font=font, fill=INK, anchor="lt")
@@ -1481,10 +1551,17 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
         if i == 0:
             draw.line([(8, y - 3), (width - 12, y - 3)], fill=RULE, width=1)
             y += 2
-    y += 10
-    for line in _wrap(run["csf_honesty"], fonts["body"], width - 16):
-        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
-        y += _line_step(fonts["body"])
+    y += 6
+    csf_y = height - csf_block
+    _draw_wrapped_lines(
+        draw,
+        csf_lines,
+        8,
+        csf_y,
+        csf_font,
+        MUTED,
+        max_y=height - 4,
+    )
     return panel
 
 
