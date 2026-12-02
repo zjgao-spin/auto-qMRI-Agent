@@ -138,7 +138,8 @@ def test_brainweb_run_matches_the_committed_record(brain_run):
 def test_readme_reports_the_brainweb_grid_and_does_not_claim_a_reproduction():
     readme = README.read_text()
     assert "已复现" not in readme
-    section = readme.split("### BrainWeb hero slice", 1)[1].split("## Phantom parameters", 1)[0]
+    reconstruction = (ROOT / "docs" / "reconstruction.md").read_text()
+    section = reconstruction.split("### BrainWeb hero slice", 1)[1].split("## Phantom parameters", 1)[0]
     committed = json.loads(METRICS.read_text())
     nrmse = committed["nrmse_magnitude_inside_brain"]
     for key in ("fully_sampled_roemer", "zero_filled_roemer", "cg_sense"):
