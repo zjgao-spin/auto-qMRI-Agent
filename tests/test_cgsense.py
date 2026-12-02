@@ -40,6 +40,30 @@ def demo_run():
     return run_cartesian_cgsense()
 
 
+def test_rectangular_noiseless_cg_inverts_and_the_trajectory_matches():
+    """Even rectangular grid. The square disk calls do not pass these axes."""
+    ny, nx = 32, 24
+    disk = build_brain_phantom(ny, nx)
+    fov_y, fov_x = 0.160, 0.120
+    mask, ky = phase_encode_mask(ny, 2, nx)
+    assert mask.shape == (ny, nx)
+    assert ny // 2 in set(int(k) for k in ky)
+    grid = sequence_matches_grid(
+        nx, fov_x, ky, DEMO_TR_S, DEMO_FLIP_DEG, ny=ny, fov_y=fov_y
+    )
+    # Absolute cycles/m depends on the gradient raster. A ten-thousandth of a bin
+    # still means the ADC samples are the FFT grid this encoding uses.
+    assert grid["kx_err_per_m"] < 1e-4 / fov_x
+    assert grid["ky_err_per_m"] < 1e-4 / fov_y
+    image = ernst_weighted_image(disk, DEMO_FLIP_DEG, DEMO_TR_S, grid["te_s"])
+    sensitivities = synthetic_coil_maps(ny, 4, nx=nx)
+    assert sensitivities.shape == (4, ny, nx)
+    kspace = encode(image, sensitivities, mask)
+    reconstructed, info = cg_sense(kspace, sensitivities, mask)
+    assert info["hit_tolerance"] is True
+    assert nrmse_magnitude(reconstructed, image, disk.mask) < 1e-5
+
+
 def test_noiseless_cg_inverts_the_r2_encoding_and_the_trajectory_matches():
     n = 32
     disk = build_brain_phantom(n, n)
