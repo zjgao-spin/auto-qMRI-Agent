@@ -16,6 +16,7 @@ _SELF_COPY_REFERENCE = frozenset({
 })
 _NONEMPTY_NOISE = frozenset({"independent", "partially_correlated"})
 _DESIGN_REFERENCE = frozenset({"design", "design_twopool", "other_model"})
+_DESIGN_MTV = frozenset({"phantom_design", "phantom_mtv"})
 
 
 def ratio_recovery_is_nontrivial(
@@ -39,6 +40,32 @@ def ratio_recovery_is_nontrivial(
     if not np.isfinite(nmae) or not np.isfinite(r2):
         return False
     return float(nmae) <= nmae_max and float(r2) >= r2_min
+
+
+def mtv_recovery_is_nontrivial(
+    *,
+    reference: str,
+    noise_model: str,
+    nmae: float,
+    r2: float,
+    bias: float,
+    nmae_max: float,
+    bias_abs_max: float,
+) -> bool:
+    """MTV acceptance that rejects a noiseless self-copy of the same fit.
+
+    Comparing the fit to a noiseless rerun of itself gives nmae≈0 and R²≈1 even
+    when both maps miss the phantom. The reference has to be the phantom design
+    MTV (``1 - PD`` after CSF calibration), and the VFA noise has to be an
+    independent draw rather than a noiseless copy of the same volumes.
+    """
+    if reference in _SELF_COPY_REFERENCE or noise_model in _CANCELLING_NOISE:
+        return False
+    if reference not in _DESIGN_MTV or noise_model not in _NONEMPTY_NOISE:
+        return False
+    if not np.isfinite(nmae) or not np.isfinite(r2) or not np.isfinite(bias):
+        return False
+    return float(nmae) <= nmae_max and abs(float(bias)) <= bias_abs_max
 
 
 def masked_stats(est: np.ndarray, ref: np.ndarray, mask: np.ndarray) -> dict:
