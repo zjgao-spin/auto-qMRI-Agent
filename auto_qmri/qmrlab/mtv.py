@@ -1,7 +1,8 @@
-"""qMRLab ``mtv`` — Macromolecular Tissue Volume (Mezer et al., Nat Med 2013).
+"""Simplified MTV (Mezer et al., Nat Med 2013): ``1 - PD`` after CSF calibration.
 
-Includes k-means segmentation and iterative WM-based receive-profile correction
-(qMRLab ``mtv_mrQ_Seg_kmeans_simple``, ``mtv_correct_receive_profile_v2``).
+k-means splits CSF from parenchyma, then GM from WM. The receive field is a
+normalized Gaussian smooth of white-matter M0, not the mrQ spline and not an
+R1 regression. No qMRLab or mrQ source is copied.
 """
 
 from __future__ import annotations
@@ -43,11 +44,14 @@ def _segment_kmeans_simple(r1: np.ndarray, mask: np.ndarray, csf_r1: float) -> t
 
 
 def _receive_profile_smooth(m0: np.ndarray, t1: np.ndarray, wm: np.ndarray, smooth: float) -> np.ndarray:
-    """Low-order receive field from WM M0 (normalized Gaussian), not a voxel-wise ratio.
+    """Receive field from a normalized Gaussian smooth of WM M0.
 
     Filling non-WM with a constant and then blurring flattened the coil, so PD kept
-    the coil pattern and the CSF scale failed (negative R²). WM in this phantom is
-    one T1, so an R1 regression for the Mezer line is singular and is not used.
+    the coil pattern and the CSF scale failed (negative R²). ``smooth`` is unused:
+    white matter in these phantoms is one T1, so ``[1, R1]`` on WM has rank 1 and
+    an R1 slope is not fit. A WM-only smoothing spline did not reduce design-referenced
+    MTV error. A two-tissue quadratic did on the circular disk and raised coil-shape
+    error on the BrainWeb slice, so it is not used either.
     """
     del t1, smooth
     wm_ok = wm & np.isfinite(m0) & (m0 > 0)
@@ -70,7 +74,11 @@ def fit_mtv(
     spline_smoothness: float = 30.0,
     csf_t1_threshold: float = 1.0 / 0.35,
 ) -> dict:
-    """Full demo ``mtv`` path with erosion, k-means seg, coil gain, CSF PD=1, MTV."""
+    """Erode WM, k-means seg, Gaussian WM coil, CSF-median PD, ``MTV = 1 - PD``.
+
+    This is the simplified Mezer step, not the spline receive-profile pipeline.
+    ``spline_smoothness`` is kept so older callers still run; it is not applied.
+    """
     brain = mask > 0
     r1 = np.divide(1.0, t1, where=t1 > 0, out=np.zeros_like(t1, dtype=np.float64))
     csf_r1 = 1.0 / csf_t1_threshold

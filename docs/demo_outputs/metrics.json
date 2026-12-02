@@ -39,7 +39,8 @@
       "noise": "partially_correlated"
     },
     "MTV": {
-      "reference": "noiseless_self"
+      "reference": "phantom_design",
+      "noise": "independent"
     },
     "qMT": {
       "r1f": "vfa",
@@ -47,7 +48,7 @@
       "step": 1
     }
   },
-  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV is compared to a noiseless self-reference of the same mtv fit. PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and 17235 Hz at 142\u00b0, 426\u00b0 and 1000\u00b0. Two powers do not separate F from kr at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. The fit is voxelwise when qmt_step is 1. WM F and kr R\u00b2 stay undefined when the reference is constant inside WM and the fit is not exact. kr is still a little noisier than F. A few percent of CSF voxels can still reach the F or kr bound; WM and GM do not, and the CSF median stays near 0.",
+  "metrics_note": "Internal consistency on a digital phantom, not a diagnostic tool and not validation against an independent physical measurement. T1, T2, PD, MTV, and qMT F/kr are compared to phantom design maps. qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. MTR and MTsat are compared to design values of the two-pool model (not a noiseless copy of the simulated volumes). Channel noise is only partially correlated, so a shared scale does not cancel in the ratios. At the demo SNR those ratio R\u00b2 values can still sit near 1 because the MT contrast is large; that is high-SNR agreement with the design model, and a cancelling-noise self-copy is rejected even when its R\u00b2 is also ~1. MTV uses the phantom design array (1 - PD after the CSF mean is set to 1), not a noiseless self-reference of the same mtv fit. The fit calibrates with the CSF median. Where the CSF mask is partial-volume, that median and the design mean are different scales, and the PD/MTV bias includes that difference. VFA noise on the T1 and M0 that enter mtv is independent across voxels, so copying the fit onto itself is not this comparison. PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. On the MRzero path that M0 is divided by the GRE T2 weight at the ADC (3.845 ms). A negative PD R\u00b2 is a CSF-calibration scale failure and is reported in the metrics, including the overview box. qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and 17235 Hz at 142\u00b0, 426\u00b0 and 1000\u00b0. Two powers do not separate F from kr at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. The fit is voxelwise when qmt_step is 1. WM F and kr R\u00b2 stay undefined when the reference is constant inside WM and the fit is not exact. kr is still a little noisier than F. A few percent of CSF voxels can still reach the F or kr bound; WM and GM do not, and the CSF median stays near 0.",
   "stats": {
     "T1": {
       "nmae": 0.008988264446868463,
@@ -75,9 +76,9 @@
       "r2": 0.9995591041910831
     },
     "MTV": {
-      "nmae": 0.009995188030331364,
-      "bias": 0.0009113571315890267,
-      "r2": 0.9986131709295378
+      "nmae": 0.08911121614797035,
+      "bias": 0.02711788787670744,
+      "r2": 0.9511287430389395
     },
     "qMT_F_WM": {
       "nmae": 0.02330324286025014,
@@ -108,5 +109,6 @@
   "mtr_mtsat_nontrivial": {
     "MTR": true,
     "MTsat": true
-  }
+  },
+  "mtv_nontrivial": false
 }

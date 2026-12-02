@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
 
 from auto_qmri.brainweb_phantom import build_digital_brain_phantom
 from auto_qmri.demo_figures import plot_demo_overview, plot_method_schematic, plot_sequence_waveform
-from auto_qmri.metrics import masked_stats, ratio_recovery_is_nontrivial
+from auto_qmri.metrics import masked_stats, mtv_recovery_is_nontrivial, ratio_recovery_is_nontrivial
 from auto_qmri.mrzero_sim import GRE_SAMPLE_TIME_S
 from auto_qmri.phantom import build_brain_phantom
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
@@ -115,13 +115,9 @@ def main() -> int:
     pd_ref = _pd_reference(phantom)
 
     mtr_ref, mtsat_ref = design_mtr_mtsat(phantom)
-    # MTV reference is a noiseless rerun of the same mtv fit (self-reference).
-    data_nf = synthesize(phantom, seq_dir, snr=1e9, use_mrzero=use_mrzero, rng=np.random.default_rng(args.seed))
-    t1_nf, m0_nf = fit_vfa_t1(data_nf["VFA"], data_nf["VFA_FA"], float(data_nf["VFA_TR"]), mask=mask)
-    if use_mrzero:
-        t2_nf = fit_t2_mese(data_nf["MESE"], data_nf["MESE_TE"], mask=mask)
-        m0_nf = _undo_gre_t2_weight(m0_nf, t2_nf, mask)
-    mtv_ref = fit_mtv(t1_nf, m0_nf, mask)["MTV"]
+    # Phantom design MTV is 1 - PD after the CSF mean is set to 1. It is not a
+    # second fit_mtv on a noiseless copy of these volumes.
+    mtv_ref = phantom.MTV
 
     tissue_wm = phantom.labels == 2
     stats = {
@@ -142,7 +138,7 @@ def main() -> int:
         "PD": {"reference": "phantom_pd_csf_cal"},
         "MTR": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTsat": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
-        "MTV": {"reference": "noiseless_self"},
+        "MTV": {"reference": "phantom_design", "noise": "independent"},
         "qMT": {"r1f": "vfa", "csf_clamp": False, "step": args.qmt_step},
     }
     note = {
@@ -153,7 +149,7 @@ def main() -> int:
         "metrics_note": (
             "Internal consistency on a digital phantom, not a diagnostic tool and not "
             "validation against an independent physical measurement. "
-            "T1, T2, PD, and qMT F/kr are compared to phantom design maps. "
+            "T1, T2, PD, MTV, and qMT F/kr are compared to phantom design maps. "
             "qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. "
             "MTR and MTsat are compared to design values of the two-pool model "
             "(not a noiseless copy of the simulated volumes). Channel noise is only "
@@ -161,7 +157,12 @@ def main() -> int:
             "At the demo SNR those ratio R² values can still sit near 1 because the "
             "MT contrast is large; that is high-SNR agreement with the design model, "
             "and a cancelling-noise self-copy is rejected even when its R² is also ~1. "
-            "MTV is compared to a noiseless self-reference of the same mtv fit. "
+            "MTV uses the phantom design array (1 - PD after the CSF mean is set to 1), "
+            "not a noiseless self-reference of the same mtv fit. The fit calibrates "
+            "with the CSF median. Where the CSF mask is partial-volume, that median "
+            "and the design mean are different scales, and the PD/MTV bias includes "
+            "that difference. VFA noise on the T1 and M0 that enter mtv is independent "
+            "across voxels, so copying the fit onto itself is not this comparison. "
             "PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. "
             "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
             f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
@@ -202,6 +203,15 @@ def main() -> int:
         )
         for key in ("MTR", "MTsat")
     }
+    note["mtv_nontrivial"] = mtv_recovery_is_nontrivial(
+        reference=comparisons["MTV"]["reference"],
+        noise_model=comparisons["MTV"]["noise"],
+        nmae=stats["MTV"]["nmae"],
+        r2=stats["MTV"]["r2"],
+        bias=stats["MTV"]["bias"],
+        nmae_max=0.20,
+        bias_abs_max=0.02,
+    )
     metrics_path.write_text(json.dumps(note, indent=2))
 
     fig_dir = out / "figures"

@@ -9,11 +9,12 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_qmri.brainweb_phantom import load_brainweb_slice, two_pool_at_voxel
+from auto_qmri.brainweb_phantom import build_digital_brain_phantom, load_brainweb_slice, two_pool_at_voxel
 from auto_qmri.demo_figures import plot_method_schematic, plot_sequence_waveform, schematic_box_text
-from auto_qmri.metrics import masked_stats, ratio_recovery_is_nontrivial
+from auto_qmri.metrics import masked_stats, mtv_recovery_is_nontrivial, ratio_recovery_is_nontrivial
 from auto_qmri.phantom import build_brain_phantom
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
+from auto_qmri.qmrlab.mtv import fit_mtv
 from auto_qmri.qmrlab.qmt_spgr import fit_qmt_spgr_map, fit_qmt_spgr_map_ablation_design_r1_csf_clamp
 from auto_qmri.qmrlab.spgr_sledpike import default_qmt_protocol, spgr_srp_curve
 from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
@@ -26,8 +27,12 @@ RECOVERY_THRESHOLDS = {
     "T2": {"nmae_max": 0.08, "r2_min": 0.95},
     "MTR": {"nmae_max": 0.05, "r2_min": 0.9},
     "MTsat": {"nmae_max": 0.05, "r2_min": 0.9},
-    # Tightened from the loosened 0.85 cap (previous honest circular result was ~0.19).
-    "MTV": {"nmae_max": 0.12, "bias_abs_max": 0.02},
+    # Design MTV (1 − PD after the CSF mean), not the noiseless self-reference.
+    # That self-copy is about 0.04 nmae and is rejected by mtv_recovery_is_nontrivial
+    # even though it would pass a numeric cap. On this disk the design nmae is
+    # about 0.16 because the WM Gaussian coil does not extrapolate perfectly.
+    # 0.20 is the regression guard for that comparison. Bias stays at 0.02.
+    "MTV": {"nmae_max": 0.20, "bias_abs_max": 0.02},
     "qMT_F_WM": {"nmae_max": 0.55},
 }
 
@@ -93,8 +98,23 @@ def test_mrzero_default_run_phantom_recovery():
     assert metrics["comparisons"]["qMT"]["csf_clamp"] is False
     assert metrics["comparisons"]["MTR"]["reference"] == "design_twopool"
     assert metrics["comparisons"]["MTR"]["noise"] == "partially_correlated"
-    assert metrics["comparisons"]["MTV"]["reference"] == "noiseless_self"
-    assert "noiseless self-reference" in metrics["metrics_note"]
+    assert metrics["comparisons"]["MTV"]["reference"] == "phantom_design"
+    assert metrics["comparisons"]["MTV"]["noise"] == "independent"
+    assert "not a noiseless self-reference" in metrics["metrics_note"]
+    assert metrics["mtv_nontrivial"] is True
+    recomputed_mtv = masked_stats(maps["MTV"], phantom.MTV, mask)
+    for key in ("nmae", "bias", "r2"):
+        assert abs(float(recomputed_mtv[key]) - float(stats["MTV"][key])) < 1e-9, key
+    mtv_bounds = RECOVERY_THRESHOLDS["MTV"]
+    assert mtv_recovery_is_nontrivial(
+        reference=metrics["comparisons"]["MTV"]["reference"],
+        noise_model=metrics["comparisons"]["MTV"]["noise"],
+        nmae=stats["MTV"]["nmae"],
+        r2=stats["MTV"]["r2"],
+        bias=stats["MTV"]["bias"],
+        nmae_max=mtv_bounds["nmae_max"],
+        bias_abs_max=mtv_bounds["bias_abs_max"],
+    ), stats["MTV"]
     for key in ("MTR", "MTsat"):
         row = stats[key]
         assert ratio_recovery_is_nontrivial(
@@ -122,6 +142,79 @@ def test_mrzero_default_run_phantom_recovery():
     assert metrics_ana["stats"]["T1"]["nmae"] < 0.05
     # Both paths recover T1 to about 0.01 after the TR fix. They must still differ.
     assert not np.allclose(maps["T1"], np.load(out_ana / "fitted_maps.npz")["T1"])
+
+
+def test_mtv_self_copy_fails_gate_and_design_reference_holds():
+    """Copying the fit onto a noiseless rerun looks good and must not pass."""
+    phantom = build_brain_phantom(32, 32)
+    seq_dir = Path("/tmp/auto_qmri_mtv_gate")
+    build_demo_sequences(seq_dir)
+    noisy = synthesize(phantom, seq_dir, snr=250.0, use_mrzero=False, rng=np.random.default_rng(42))
+    clean = synthesize(phantom, seq_dir, snr=1e9, use_mrzero=False, rng=np.random.default_rng(42))
+    t1, m0 = fit_vfa_t1(noisy["VFA"], noisy["VFA_FA"], float(noisy["VFA_TR"]), mask=phantom.mask)
+    t1c, m0c = fit_vfa_t1(clean["VFA"], clean["VFA_FA"], float(clean["VFA_TR"]), mask=phantom.mask)
+    mtv = fit_mtv(t1, m0, phantom.mask)["MTV"]
+    mtv_clean = fit_mtv(t1c, m0c, phantom.mask)["MTV"]
+    self_stats = masked_stats(mtv, mtv_clean, phantom.mask)
+    design_stats = masked_stats(mtv, phantom.MTV, phantom.mask)
+    # The old self-reference cap was 0.12. This copy still beats it, and is rejected.
+    assert self_stats["nmae"] < 0.12
+    assert self_stats["r2"] > 0.9
+    assert design_stats["nmae"] > self_stats["nmae"]
+    bounds = RECOVERY_THRESHOLDS["MTV"]
+    assert mtv_recovery_is_nontrivial(
+        reference="noiseless_self",
+        noise_model="independent",
+        nmae=self_stats["nmae"],
+        r2=self_stats["r2"],
+        bias=self_stats["bias"],
+        nmae_max=bounds["nmae_max"],
+        bias_abs_max=bounds["bias_abs_max"],
+    ) is False
+    assert mtv_recovery_is_nontrivial(
+        reference="phantom_design",
+        noise_model="noiseless",
+        nmae=0.0,
+        r2=1.0,
+        bias=0.0,
+        nmae_max=bounds["nmae_max"],
+        bias_abs_max=bounds["bias_abs_max"],
+    ) is False
+    assert mtv_recovery_is_nontrivial(
+        reference="phantom_design",
+        noise_model="independent",
+        nmae=design_stats["nmae"],
+        r2=design_stats["r2"],
+        bias=design_stats["bias"],
+        nmae_max=bounds["nmae_max"],
+        bias_abs_max=bounds["bias_abs_max"],
+    ) is True
+    bad = np.full_like(phantom.MTV, 0.5)
+    bad_stats = masked_stats(bad, phantom.MTV, phantom.mask)
+    assert bad_stats["nmae"] > bounds["nmae_max"]
+    assert mtv_recovery_is_nontrivial(
+        reference="phantom_design",
+        noise_model="independent",
+        nmae=bad_stats["nmae"],
+        r2=bad_stats["r2"],
+        bias=bad_stats["bias"],
+        nmae_max=bounds["nmae_max"],
+        bias_abs_max=bounds["bias_abs_max"],
+    ) is False
+
+
+def test_wm_r1_line_is_singular_on_these_phantoms():
+    """WM is one T1, so the Mezer slope is not identified inside white matter."""
+    for phantom in (build_brain_phantom(32, 32), build_digital_brain_phantom()):
+        wm = phantom.labels == 2
+        r1 = 1.0 / phantom.T1[wm]
+        assert float(np.ptp(r1)) < 1e-4
+        design = np.column_stack([np.ones(r1.size), r1])
+        assert np.linalg.matrix_rank(design, tol=1e-5) == 1
+        both = (phantom.labels == 1) | wm
+        r1_both = 1.0 / phantom.T1[both]
+        pooled = np.column_stack([np.ones(r1_both.size), r1_both])
+        assert np.linalg.matrix_rank(pooled, tol=1e-5) == 2
 
 
 def test_cancelling_shared_scale_fails_ratio_gate():
