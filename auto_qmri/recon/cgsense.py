@@ -238,7 +238,11 @@ def zero_filled_roemer(
 
 
 def magnitude_sha256(image: np.ndarray) -> str:
-    """SHA-256 of the magnitude image as contiguous float64 bytes."""
+    """SHA-256 of the magnitude image as contiguous float64 bytes.
+
+    Reconstructed bytes follow NumPy's CPU kernels. x86-64-v3 and x86-64-v4
+    differ in the last bits, so this digest is not a cross-runner identity.
+    """
     values = np.ascontiguousarray(np.abs(image), dtype=np.float64)
     return hashlib.sha256(values.tobytes()).hexdigest()
 
@@ -375,7 +379,12 @@ def run_cartesian_cgsense(
 
 
 def metrics_document(result: dict) -> dict:
-    """JSON-serializable record of one run. Image hashes lock the arrays."""
+    """JSON-serializable record of one run.
+
+    ``magnitude_sha256`` records the float64 magnitude bytes of this process.
+    The object digest is stable. The reconstructed digests are not bit-identical
+    across NumPy x86-64-v3 and x86-64-v4 kernels.
+    """
     protocol = result["protocol"]
     nrmse = {key: float(value) for key, value in result["nrmse"].items()}
     return {

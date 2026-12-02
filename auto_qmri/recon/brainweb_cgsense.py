@@ -329,7 +329,12 @@ def brainweb_figure_captions(result: dict) -> dict:
 
 
 def brainweb_metrics_document(result: dict) -> dict:
-    """JSON-serializable record. Image hashes lock the arrays on the processed grid."""
+    """JSON-serializable record of one run on the processed grid.
+
+    ``magnitude_sha256`` records the float64 magnitude bytes of this process.
+    The object digest is stable. The reconstructed digests are not bit-identical
+    across NumPy x86-64-v3 and x86-64-v4 kernels.
+    """
     protocol = result["protocol"]
     processing = result["processing"]
     nrmse = {key: float(value) for key, value in result["nrmse"].items()}
