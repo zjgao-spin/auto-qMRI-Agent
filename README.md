@@ -129,9 +129,9 @@ NRMSE is the magnitude error inside the disk, divided by the noiseless object ma
 | Zero-filled Roemer | 0.3327 |
 | CG-SENSE | 0.0218 |
 
-The JSON values are 0.008493088363597611, 0.3327131589371365, and 0.02183518797733361. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 3.57×10⁻⁹. The CG NRMSE is about 2.6 times the fully sampled noise. That gap is noise amplification from these coils on this disk. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. At R = 3 with these coils, unregularized CG is semi-convergent; the figure is R = 2, where the tolerance is reached.
+The JSON values are 0.008493088363597611, 0.3327131589371365, and 0.02183518797733361. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 3.57×10⁻⁹ (JSON `3.57e-09`). The CG NRMSE is about 2.6 times the fully sampled noise. That gap is noise amplification from these coils on this disk. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. At R = 3 with these coils, unregularized CG is semi-convergent; the figure is R = 2, where the tolerance is reached.
 
-This path does not call MRzero. It is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001, or of Maier et al., MRM 2021 (radial in-vivo challenge data). Exact record: [`docs/demo_outputs/recon_cgsense_metrics.json`](docs/demo_outputs/recon_cgsense_metrics.json).
+This path does not call MRzero. It is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021 (radial in-vivo challenge data). Exact record: [`docs/demo_outputs/recon_cgsense_metrics.json`](docs/demo_outputs/recon_cgsense_metrics.json).
 
 ### BrainWeb hero slice
 
@@ -143,7 +143,7 @@ The figure is one run of `python scripts/run_recon_demo.py --phantom brainweb --
 
 ![Cartesian CG-SENSE on the processed BrainWeb slice: spoiled-GRE waveform, method, and results](docs/demo_outputs/recon_cgsense_brainweb_overview.png)
 
-The played TR is 14.99 ms. The echo time is 2.47 ms. The reconstruction uses the ideal orthonormal DFT, the same encoding as the disk. It does not grid the waveform samples.
+The played TR is 14.99 ms. The echo time is 2.47 ms. ADC samples sit `1.74e-05` cycles/m off the kx FFT bin (JSON `1.736304915311848e-05`), which is `3.13e-06` of a bin, and `5.84e-11` cycles/m off ky (JSON `5.837819117004983e-11`). That offset is gradient-raster rounding. The reconstruction uses the ideal orthonormal DFT, the same encoding as the disk. It does not grid the waveform samples.
 
 | Reconstruction | NRMSE |
 |----------------|-------|
@@ -151,9 +151,9 @@ The played TR is 14.99 ms. The echo time is 2.47 ms. The reconstruction uses the
 | Zero-filled Roemer | 0.3468 |
 | CG-SENSE | 0.0218 |
 
-The JSON values are 0.008464269998723996, 0.34683586309761816, and 0.021831810735084306. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 4.98×10⁻⁹. The CG NRMSE is about 2.6 times the fully sampled noise on this slice. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. No Tikhonov term was added. Sensitivities are the known synthetic maps.
+The JSON values are 0.008464269998723996, 0.34683586309761816, and 0.021831810735084306. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 4.98×10⁻⁹ (JSON `4.98e-09`). The CG NRMSE is about 2.6 times the fully sampled noise on this slice. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. No Tikhonov term was added. Sensitivities are the known synthetic maps.
 
-This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001, or of Maier et al., MRM 2021. Exact record: [`docs/demo_outputs/recon_cgsense_brainweb_metrics.json`](docs/demo_outputs/recon_cgsense_brainweb_metrics.json).
+This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021. The current path is only the Cartesian FFT case with known sensitivities. Exact record: [`docs/demo_outputs/recon_cgsense_brainweb_metrics.json`](docs/demo_outputs/recon_cgsense_brainweb_metrics.json).
 
 ## Phantom parameters
 

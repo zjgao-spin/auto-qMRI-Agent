@@ -89,6 +89,11 @@ FOOTER_T1T2 = (
 FOOTER_QMT = (
     "R1r is fixed equal to the VFA R1f. Residual white-matter kr bias is about +0.56 s⁻¹."
 )
+QMT_CSF_NOTE = (
+    "At the CSF centroid voxel, fitted F is near the lower bound (0.0001), so kr is "
+    "weakly constrained (fit 27.70 s⁻¹; design value 0). This point was not moved "
+    "after residuals were inspected."
+)
 
 # Hundredths of a second would be the GIF unit; Pillow takes milliseconds.
 DUR_MAP_MS = 2500
@@ -1373,7 +1378,7 @@ def build_frames(
     mese_model = mese_stack(run, right_w, body_h, show_model=True)
     qmt_model = qmt_stack(run, right_w, body_h)
     voxel_lines = [
-        ("chip", "Voxels (not moved after residuals were inspected)", INK),
+        ("chip", "Centroid voxels", INK),
         ("body", "Each tissue uses the masked voxel closest to that tissue's centroid on this slice.", MUTED),
     ]
     for name in TISSUE_ORDER:
@@ -1551,7 +1556,8 @@ def build_frames(
     # 10. qMT curves
     pack(
         "qMT preparations and Sled–Pike RP model",
-        "Fifteen measured points and the Sled–Pike RP curve at the fitted F and kr, with R1r fixed equal to the VFA R1f. Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset. This is not a played least_squares trace.",
+        "Fifteen measured points and the Sled–Pike RP curve at the fitted F and kr, with R1r fixed equal to the VFA R1f. Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset. This is not a played least_squares trace. "
+        + QMT_CSF_NOTE,
         FOOTER_COMMON + " " + FOOTER_QMT,
         left_grid(
             [
@@ -1573,7 +1579,8 @@ def build_frames(
     # 11. qMT maps and metrics hold
     pack(
         "Fitted qMT maps",
-        "F and kr from the voxel-wise Sled–Pike RP fit (qmt-step 1, R1f from VFA, CSF not clamped).",
+        "F and kr from the voxel-wise Sled–Pike RP fit (qmt-step 1, R1f from VFA, CSF not clamped). "
+        + QMT_CSF_NOTE,
         FOOTER_COMMON + " " + FOOTER_QMT,
         left_grid(
             [
@@ -1593,7 +1600,8 @@ def build_frames(
     )
     pack(
         "qMT: reference, fit, and error",
-        "Design F and kr | fitted maps | fit minus design. White-matter kr keeps a small bias from fixing R1r equal to the VFA R1f.",
+        "Design F and kr | fitted maps | fit minus design. White-matter kr keeps a small bias from fixing R1r equal to the VFA R1f. "
+        + QMT_CSF_NOTE,
         FOOTER_COMMON + " " + FOOTER_QMT,
         left_grid(
             [
