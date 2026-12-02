@@ -120,7 +120,16 @@ def plot_demo_overview(
 
     ax2 = fig.add_subplot(gs[0, 2])
     ax2.axis("off")
-    lines = ["3) Metrics (masked)", ""]
+    br = metrics.get("brainweb_recovery")
+    if br is not None:
+        lines = [
+            "3) Metrics",
+            "T1/T2/MTR/MTsat/MTV/qMT: single-compartment voxels only.",
+            "PD: full brain mask.",
+            "",
+        ]
+    else:
+        lines = ["3) Metrics (masked)", ""]
     for key in ["T1", "T2", "PD", "MTR", "MTsat", "MTV", "qMT_F_WM", "qMT_kr_WM"]:
         if key not in stats:
             continue

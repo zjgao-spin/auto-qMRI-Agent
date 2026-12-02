@@ -82,7 +82,6 @@ def test_readme_demo_leads_with_the_preview_and_keeps_the_static_panels():
     overview = demo.index("docs/demo_outputs/demo_overview.png")
     assert preview < waveform < method < overview
     assert "not a clinical diagnostic tool, and not in-vivo or scanner validation." in demo
-    assert "Maps are not redrawn." in demo
-    # The hero table and the MTsat rounding note stay as they were.
-    assert "| T1 | 0.0090 | +0.00035 s | 0.9980 |" in demo
-    assert "MTsat R² is **0.9996** (JSON **0.999559**), not 1.000." in demo
+    assert "Map comparisons are not painted for looks" in demo
+    assert "| T1 | 0.0109 | +0.00042 s | 0.9981 |" in demo
+    assert "MTsat R² is **0.9997** (JSON **0.999747**), not 1.000." in demo

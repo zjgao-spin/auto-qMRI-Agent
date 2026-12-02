@@ -87,7 +87,7 @@ def load_brainweb_slice(npz_path: Path | None = None) -> tuple[dict[str, np.ndar
 # (WM 0.7, GM 0.8, CSF 1; see ``scripts/export_brain_slice.py``).
 _PD_SCALE = {"WM": 0.85, "GM": 0.80, "CSF": 1.0}
 _RELAX = {"WM": _WM, "GM": _GM, "CSF": _CSF}
-# Same cutoff ``build_digital_brain_phantom`` uses before it paints a label.
+# Same cutoff ``build_digital_brain_phantom`` uses before it assigns a label.
 FRACTION_THRESHOLD = 0.01
 
 
@@ -106,9 +106,10 @@ def partial_volume_compartments(
     (WM 0.85, GM 0.80, CSF 1). T1 and T2 are that class's single literature
     constants. They are not a within-class map.
 
-    The qMRI hero still paints one T1 and one T2 per winning label. This
-    function does not write those maps. The k-space demo simulates one point
-    isochromat per map and lets MRzero sum isochromats that share a voxel.
+    The qMRI hero still paints one T1 and one T2 onto the winning label for
+    display and for locked recon paths. This function does not write those maps.
+    The official BrainWeb quantitative synthesis attaches these compartments on
+    the phantom and sums their signals separately from that paint.
     """
     channels = {"WM": pd_wm, "GM": pd_gm, "CSF": pd_csf}
     out = []
@@ -125,6 +126,7 @@ def partial_volume_compartments(
                 "t2": np.float32(params["T2f"]),
                 "pd_scale": float(_PD_SCALE[name]),
                 "threshold": float(threshold),
+                "relax": params,
             }
         )
     return out
@@ -196,6 +198,40 @@ def partial_volume_summary(compartments: list[dict]) -> dict:
     }
 
 
+def compartment_voxel_count(compartments: list[dict]) -> np.ndarray:
+    """Number of tissue channels above the compartment cutoff at each voxel."""
+    count = np.zeros(compartments[0]["pd"].shape, dtype=np.int16)
+    for item in compartments:
+        count += (np.asarray(item["pd"]) > 0).astype(np.int16)
+    return count
+
+
+def single_compartment_mask(compartments: list[dict]) -> np.ndarray:
+    return compartment_voxel_count(compartments) == 1
+
+
+def mixed_compartment_mask(compartments: list[dict]) -> np.ndarray:
+    return compartment_voxel_count(compartments) >= 2
+
+
+def literature_maps_on_single_compartment(compartments: list[dict]) -> dict[str, np.ndarray]:
+    """Literature T1/T2/F/kr/R1r on single-channel voxels; NaN elsewhere (recovery reference)."""
+    shape = compartments[0]["pd"].shape
+    single = single_compartment_mask(compartments)
+    nan = np.full(shape, np.nan, dtype=np.float32)
+    t1, t2, f_map, kr_map, r1r_map = nan.copy(), nan.copy(), nan.copy(), nan.copy(), nan.copy()
+    for item in compartments:
+        name = item["name"]
+        p = _RELAX[name]
+        active = (np.asarray(item["pd"]) > 0) & single
+        t1[active] = float(item["t1"])
+        t2[active] = float(item["t2"])
+        f_map[active] = p["F"]
+        kr_map[active] = p["kr"]
+        r1r_map[active] = p["R1r"]
+    return {"T1": t1, "T2": t2, "F": f_map, "kr": kr_map, "R1r": r1r_map}
+
+
 def build_digital_brain_phantom(npz_path: Path | None = None) -> BrainPhantom:
     """Build ``BrainPhantom`` maps from BrainWeb WM/GM/CSF PD channels."""
     arrays, meta = load_brainweb_slice(npz_path)
@@ -247,6 +283,7 @@ def build_digital_brain_phantom(npz_path: Path | None = None) -> BrainPhantom:
         T1=T1, T2=T2, PD=PD, F=F, kr=kr, R1r=R1r, MTV=MTV,
     )
     ph.brainweb_meta = meta  # type: ignore[attr-defined]
+    ph.brainweb_compartments = partial_volume_compartments(pd_wm, pd_gm, pd_csf)  # type: ignore[attr-defined]
     return ph
 
 
