@@ -10,9 +10,14 @@ from pathlib import Path
 import numpy as np
 
 from auto_qmri.brainweb_phantom import build_digital_brain_phantom, load_brainweb_slice, two_pool_at_voxel
-from auto_qmri.demo_figures import plot_method_schematic, plot_sequence_waveform, schematic_box_text
+from auto_qmri.demo_figures import (
+    format_r2,
+    plot_method_schematic,
+    plot_sequence_waveform,
+    schematic_box_text,
+)
 from auto_qmri.metrics import masked_stats, mtv_recovery_is_nontrivial, ratio_recovery_is_nontrivial
-from auto_qmri.phantom import build_brain_phantom
+from auto_qmri.phantom import build_brain_phantom, csf_pd_scale
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
 from auto_qmri.qmrlab.mtv import fit_mtv
 from auto_qmri.qmrlab.qmt_spgr import fit_qmt_spgr_map, fit_qmt_spgr_map_ablation_design_r1_csf_clamp
@@ -27,7 +32,7 @@ RECOVERY_THRESHOLDS = {
     "T2": {"nmae_max": 0.08, "r2_min": 0.95},
     "MTR": {"nmae_max": 0.05, "r2_min": 0.9},
     "MTsat": {"nmae_max": 0.05, "r2_min": 0.9},
-    # Design MTV (1 − PD after the CSF mean), not the noiseless self-reference.
+    # Design MTV (1 − PD after the shared CSF median), not the noiseless self-reference.
     # That self-copy is about 0.04 nmae and is rejected by mtv_recovery_is_nontrivial
     # even though it would pass a numeric cap. On this disk the design nmae is
     # about 0.16 because the WM Gaussian coil does not extrapolate perfectly.
@@ -100,7 +105,10 @@ def test_mrzero_default_run_phantom_recovery():
     assert metrics["comparisons"]["MTR"]["noise"] == "partially_correlated"
     assert metrics["comparisons"]["MTV"]["reference"] == "phantom_design"
     assert metrics["comparisons"]["MTV"]["noise"] == "independent"
+    assert metrics["comparisons"]["MTV"]["csf_statistic"] == "median"
+    assert metrics["comparisons"]["PD"]["csf_statistic"] == "median"
     assert "not a noiseless self-reference" in metrics["metrics_note"]
+    assert "csf_pd_scale" in metrics["metrics_note"]
     assert metrics["mtv_nontrivial"] is True
     recomputed_mtv = masked_stats(maps["MTV"], phantom.MTV, mask)
     for key in ("nmae", "bias", "r2"):
@@ -299,6 +307,62 @@ def test_waveform_figure_contains_the_sequence():
     img = plt.imread(path)
     assert img.shape[0] >= 300, img.shape
     assert img.shape[1] >= 400, img.shape
+
+
+def test_overview_r2_does_not_round_to_a_perfect_score():
+    """0.999559 printed to three decimals is 1.000. The figure must not do that."""
+    exact = 0.9995591041910831
+    assert f"{exact:.3f}" == "1.000"
+    printed = format_r2(exact)
+    assert printed == "0.9996"
+    assert printed != "1.000"
+    assert format_r2(float("nan")) == "nan"
+    assert format_r2(0.9980393027110321) == "0.9980"
+
+
+def test_design_and_fit_share_the_csf_median():
+    """Design MTV/PD and fit_mtv summarize CSF with one median, not the mean."""
+    brain = build_digital_brain_phantom()
+    csf = brain.PD[brain.labels == 3]
+    scale = csf_pd_scale(csf)
+    assert scale == float(np.median(csf))
+    # Partial-volume tail: the mean sits below the pure-CSF mode.
+    assert float(np.mean(csf)) < scale - 0.04
+    assert float(np.mean(csf < 0.95)) > 0.1
+    brain_mask = brain.mask > 0
+    design_pd = np.zeros_like(brain.PD)
+    design_pd[brain_mask] = brain.PD[brain_mask] / scale
+    design_mtv = np.zeros_like(brain.PD)
+    design_mtv[brain_mask] = 1.0 - design_pd[brain_mask]
+    assert np.allclose(brain.MTV, design_mtv)
+    # The old mean scale is a different reference. Do not silently keep it.
+    mean_scale = float(np.mean(csf))
+    mean_mtv = np.zeros_like(brain.PD)
+    mean_mtv[brain_mask] = 1.0 - brain.PD[brain_mask] / mean_scale
+    assert not np.allclose(brain.MTV, mean_mtv)
+
+    disk = build_brain_phantom(32, 32)
+    disk_csf = disk.PD[disk.labels == 3]
+    assert abs(float(np.mean(disk_csf)) - float(np.median(disk_csf))) < 1e-12
+    assert abs(csf_pd_scale(disk_csf) - 1.0) < 1e-12
+    disk_mask = disk.mask > 0
+    disk_mtv = np.zeros_like(disk.PD)
+    disk_mtv[disk_mask] = 1.0 - disk.PD[disk_mask] / csf_pd_scale(disk_csf)
+    assert np.allclose(disk.MTV, disk_mtv)
+
+    # Fit calibration: a low tail must not move the CSF median off 1.
+    # Two parenchyma T1s so the GM/WM split is identified.
+    t1 = np.full((8, 8), 1.6, dtype=np.float32)
+    m0 = np.full((8, 8), 0.80, dtype=np.float32)
+    mask = np.ones((8, 8), dtype=np.float32)
+    t1[:, 4:] = 1.0
+    m0[:, 4:] = 0.70
+    t1[:, 0] = 4.0
+    m0[:, 0] = np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.2, 0.15], dtype=np.float32)
+    fitted = fit_mtv(t1, m0, mask)
+    csf_pd = fitted["PD_cal"][:, 0]
+    assert abs(float(np.median(csf_pd)) - 1.0) < 1e-5
+    assert float(np.mean(csf_pd)) < 0.9
 
 
 def test_schematic_text_matches_backend():

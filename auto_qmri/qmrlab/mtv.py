@@ -11,6 +11,8 @@ import numpy as np
 from scipy import ndimage
 from scipy.ndimage import gaussian_filter
 
+from auto_qmri.phantom import csf_pd_scale
+
 
 def _segment_kmeans_simple(r1: np.ndarray, mask: np.ndarray, csf_r1: float) -> tuple[np.ndarray, np.ndarray]:
     """CSF by R1 threshold; GM/WM by a 2-class split of the remaining parenchyma.
@@ -76,8 +78,10 @@ def fit_mtv(
 ) -> dict:
     """Erode WM, k-means seg, Gaussian WM coil, CSF-median PD, ``MTV = 1 - PD``.
 
-    This is the simplified Mezer step, not the spline receive-profile pipeline.
-    ``spline_smoothness`` is kept so older callers still run; it is not applied.
+    CSF is scaled with ``csf_pd_scale`` (the median). The design MTV array uses
+    that same statistic. This is the simplified Mezer step, not the spline
+    receive-profile pipeline. ``spline_smoothness`` is kept so older callers
+    still run; it is not applied.
     """
     brain = mask > 0
     r1 = np.divide(1.0, t1, where=t1 > 0, out=np.zeros_like(t1, dtype=np.float64))
@@ -92,7 +96,7 @@ def fit_mtv(
     coil_gain = _receive_profile_smooth(m0, t1, wm, spline_smoothness)
     pd_rel = m0.astype(np.float64) / np.maximum(coil_gain, 1e-6)
     csf_ok = csf & np.isfinite(pd_rel) & (pd_rel > 0)
-    cal = float(np.median(pd_rel[csf_ok])) if np.any(csf_ok) else 1.0
+    cal = csf_pd_scale(pd_rel[csf_ok]) if np.any(csf_ok) else 1.0
     pd_cal = pd_rel / max(cal, 1e-12)
     mtv = 1.0 - pd_cal
     mtv[~brain] = 0

@@ -37,6 +37,30 @@ class Compartment:
 # qMRLab qmt_spgr default starting vector (st): F=0.16, kr=30, R1f=1, R1r=1, T2f=0.03
 _QMT_ST = (0.16, 30.0, 1.0, 1.0, 0.03)
 
+def csf_pd_scale(pd_values: np.ndarray) -> float:
+    """Proton-density scale that sets this CSF sample's location to 1.
+
+    The scale is the median. Mezer et al. (2013) set CSF water to 1 on
+    ventricular CSF after partial-volume voxels are removed. The BrainWeb
+    mask here does not do that: a voxel is CSF when its CSF fraction exceeds
+    0.01 and it is not already white or gray matter, so a low tail stays in
+    the sample and pulls the mean below the pure-CSF mode. The median stays
+    on the mode. That is a robustness choice for this mask, not a claim that
+    the 2013 paper names the median. The circular disk assigns one proton
+    density to every CSF voxel, so the median and the mean match and this
+    choice does not move that phantom. ``build_brain_phantom``,
+    ``build_digital_brain_phantom``, the PD reference, and ``fit_mtv`` all
+    call this function. The fit still finds its own CSF voxels from T1; it
+    does not read the design labels.
+    """
+    vals = np.asarray(pd_values, dtype=np.float64).ravel()
+    vals = vals[np.isfinite(vals) & (vals > 0)]
+    if vals.size == 0:
+        return 1.0
+    scale = float(np.median(vals))
+    return scale if scale > 0.0 else 1.0
+
+
 COMPARTMENTS: Dict[str, Compartment] = {
     "WM": Compartment(
         "WM", 3, T1=1.0, T2=0.08, PD=0.85,
@@ -110,9 +134,9 @@ def build_brain_phantom(ny: int = 32, nx: int = 32) -> BrainPhantom:
         T1[sel], T2[sel], PD[sel], F[sel], kr[sel] = _fill(c)
         R1r[sel] = c.mt.R1r
 
-    # mtv ground truth: after CSF PD=1 calibration, MTV = 1 - PD (qMRLab mtv.fit)
-    csf_mean = float(np.mean(PD[labels == 3]))
-    PD_cal = PD / csf_mean
+    # Design MTV is 1 - PD after the shared CSF median (csf_pd_scale), not the mean.
+    scale = csf_pd_scale(PD[labels == 3])
+    PD_cal = PD / scale
     MTV = np.zeros_like(mask)
     MTV[mask > 0] = 1.0 - PD_cal[mask > 0]
 
