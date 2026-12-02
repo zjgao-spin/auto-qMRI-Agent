@@ -30,6 +30,10 @@ Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz` (T1, T2, PD
 
 Committed figures come from `python scripts/run_demo.py --phantom brain --seed 42` (analytic VFA/T2; Sled–Pike RP MPM + qMT synthesis; R1f from VFA; `clamp_csf=false`; `--qmt-step 1`). Each comparison panel is **reference | fit | error**. These are internal-consistency checks on a digital phantom, not physical validation. The slice is the mid-axial BrainWeb hero (subject 04, **z = 182**).
 
+The preview below plays those three committed figures in order: the pulse-sequence waveform, the method, then the results. It is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. Each frame is the committed PNG, scaled to one canvas. Maps are not redrawn. Regenerate with `python scripts/make_demo_preview.py` (install Pillow first). The script reads only those three PNGs and does not refit.
+
+![Educational digital-phantom preview: spoiled-GRE waveform, then the fitting method, then the BrainWeb results](docs/demo_outputs/demo_preview.gif)
+
 **1. Pulse sequence (pypulseq spoiled GRE):**
 
 ![Sequence waveform](docs/demo_outputs/sequence_waveform.png)
