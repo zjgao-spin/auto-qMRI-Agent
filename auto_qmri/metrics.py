@@ -68,6 +68,27 @@ def mtv_recovery_is_nontrivial(
     return float(nmae) <= nmae_max and abs(float(bias)) <= bias_abs_max
 
 
+def masked_stats_mixed_boundary(
+    est: np.ndarray,
+    ref: np.ndarray,
+    mask: np.ndarray,
+) -> dict:
+    """Absolute residual summary on mixed voxels (not an official recovery nmae)."""
+    v = mask > 0
+    e = est[v].astype(np.float64)
+    r = ref[v].astype(np.float64)
+    valid = np.isfinite(e) & np.isfinite(r)
+    e, r = e[valid], r[valid]
+    if e.size == 0:
+        return {"n_voxels": 0, "median_abs_residual": np.nan, "p95_abs_residual": np.nan}
+    resid = np.abs(e - r)
+    return {
+        "n_voxels": int(e.size),
+        "median_abs_residual": float(np.median(resid)),
+        "p95_abs_residual": float(np.percentile(resid, 95)),
+    }
+
+
 def masked_stats(est: np.ndarray, ref: np.ndarray, mask: np.ndarray) -> dict:
     v = mask > 0
     e = est[v].astype(np.float64)

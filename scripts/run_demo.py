@@ -16,9 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from auto_qmri.brainweb_phantom import build_digital_brain_phantom
+from auto_qmri.brainweb_phantom import (
+    build_digital_brain_phantom,
+    literature_maps_on_single_compartment,
+    mixed_compartment_mask,
+    single_compartment_mask,
+)
 from auto_qmri.demo_figures import plot_demo_overview, plot_method_schematic, plot_sequence_waveform
-from auto_qmri.metrics import masked_stats, mtv_recovery_is_nontrivial, ratio_recovery_is_nontrivial
+from auto_qmri.metrics import (
+    masked_stats,
+    masked_stats_mixed_boundary,
+    mtv_recovery_is_nontrivial,
+    ratio_recovery_is_nontrivial,
+)
 from auto_qmri.mrzero_sim import GRE_SAMPLE_TIME_S
 from auto_qmri.phantom import build_brain_phantom, csf_pd_scale
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
@@ -63,6 +73,12 @@ def main() -> int:
         default=1,
         help="Voxel stride for qmt_spgr. 1 fits every masked voxel. "
         "A stride above 1 fits one voxel per tissue in each block.",
+    )
+    parser.add_argument(
+        "--publish-docs",
+        action="store_true",
+        help="After a brain run, copy figures and metrics.json into docs/demo_outputs/. "
+        "Ignored for circular phantom and for scratch --out paths unless this flag is set.",
     )
     args = parser.parse_args()
 
@@ -120,22 +136,54 @@ def main() -> int:
     # not a second fit_mtv on a noiseless copy of these volumes.
     mtv_ref = phantom.MTV
 
-    tissue_wm = phantom.labels == 2
-    stats = {
-        "T1": masked_stats(t1, phantom.T1, mask),
-        "T2": masked_stats(t2, phantom.T2, mask),
-        "PD": masked_stats(pd_map, pd_ref, mask),
-        "MTR": masked_stats(mtr, mtr_ref, mask),
-        "MTsat": masked_stats(mtsat, mtsat_ref, mask),
-        "MTV": masked_stats(mtv_out["MTV"], mtv_ref, mask),
-        "qMT_F_WM": masked_stats(qmt_fit["F"], phantom.F, tissue_wm),
-        "qMT_kr_WM": masked_stats(qmt_fit["kr"], phantom.kr, tissue_wm),
-    }
+    brainweb_compartments = getattr(phantom, "brainweb_compartments", None)
+    if brainweb_compartments is not None:
+        sc_mask = (single_compartment_mask(brainweb_compartments) & (mask > 0)).astype(np.float32)
+        lit = literature_maps_on_single_compartment(brainweb_compartments)
+        wm_only = (
+            (np.asarray(brainweb_compartments[0]["pd"]) > 0)
+            & single_compartment_mask(brainweb_compartments)
+        ).astype(np.float32)
+        mixed_mask = (mixed_compartment_mask(brainweb_compartments) & (mask > 0)).astype(np.float32)
+        stats = {
+            "T1": masked_stats(t1, lit["T1"], sc_mask),
+            "T2": masked_stats(t2, lit["T2"], sc_mask),
+            "PD": masked_stats(pd_map, pd_ref, mask),
+            "MTR": masked_stats(mtr, mtr_ref, sc_mask),
+            "MTsat": masked_stats(mtsat, mtsat_ref, sc_mask),
+            "MTV": masked_stats(mtv_out["MTV"], mtv_ref, sc_mask),
+            "qMT_F_WM": masked_stats(qmt_fit["F"], lit["F"], wm_only),
+            "qMT_kr_WM": masked_stats(qmt_fit["kr"], lit["kr"], wm_only),
+        }
+        mixed_boundary = {
+            "n_voxels": int(np.count_nonzero(mixed_mask > 0)),
+            "T1_vs_wta_paint": masked_stats_mixed_boundary(t1, phantom.T1, mixed_mask),
+            "T2_vs_wta_paint": masked_stats_mixed_boundary(t2, phantom.T2, mixed_mask),
+            "note": (
+                "Mixed voxels hold a multi-compartment signal but are fitted with a "
+                "single-compartment model. These residuals are against the "
+                "winner-take-all paint still used for display and for locked recon "
+                "paths; they are boundary diagnostics, not official recovery nmae."
+            ),
+        }
+    else:
+        mixed_boundary = None
+        tissue_wm = phantom.labels == 2
+        stats = {
+            "T1": masked_stats(t1, phantom.T1, mask),
+            "T2": masked_stats(t2, phantom.T2, mask),
+            "PD": masked_stats(pd_map, pd_ref, mask),
+            "MTR": masked_stats(mtr, mtr_ref, mask),
+            "MTsat": masked_stats(mtsat, mtsat_ref, mask),
+            "MTV": masked_stats(mtv_out["MTV"], mtv_ref, mask),
+            "qMT_F_WM": masked_stats(qmt_fit["F"], phantom.F, tissue_wm),
+            "qMT_kr_WM": masked_stats(qmt_fit["kr"], phantom.kr, tissue_wm),
+        }
 
     metrics_path = out / "metrics.json"
     comparisons = {
-        "T1": {"reference": "phantom_design"},
-        "T2": {"reference": "phantom_design"},
+        "T1": {"reference": "literature_single_compartment" if brainweb_compartments else "phantom_design"},
+        "T2": {"reference": "literature_single_compartment" if brainweb_compartments else "phantom_design"},
         "PD": {"reference": "phantom_pd_csf_cal", "csf_statistic": "median"},
         "MTR": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTsat": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
@@ -191,6 +239,16 @@ def main() -> int:
             "stays near 0."
         ),
         "stats": stats,
+        "brainweb_recovery": (
+            {
+                "single_compartment_mask": "exactly one BrainWeb channel above 0.01",
+                "single_compartment_voxels": int(np.count_nonzero(sc_mask > 0)),
+                "mixed_voxel_boundary": mixed_boundary,
+                "official_signal": "non_exchange_analytic_compartment_sum",
+            }
+            if brainweb_compartments is not None
+            else None
+        ),
         "qmrlab_models": [
             "vfa_t1", "MESE T2", "mt_ratio", "mt_sat", "mtv", "qmt_spgr SledPikeRP",
         ],
@@ -282,7 +340,7 @@ def main() -> int:
             p = fig_dir / src
             if p.is_file():
                 shutil.copy2(p, docs / dest)
-    if args.phantom == "brain":
+    if args.phantom == "brain" and args.publish_docs:
         docs.mkdir(parents=True, exist_ok=True)
         for name in (
             "sequence_waveform.png",
