@@ -313,6 +313,23 @@ def main() -> int:
     )
     metrics_path.write_text(json.dumps(note, indent=2) + "\n")
 
+    contrast_keys = (
+        "VFA",
+        "VFA_FA",
+        "VFA_TR",
+        "MESE",
+        "MESE_TE",
+        "PDw",
+        "T1w",
+        "MTon",
+        "MToff",
+        "qMTdata",
+    )
+    np.savez_compressed(
+        out / "contrasts.npz",
+        **{k: np.asarray(data[k]) for k in contrast_keys if k in data},
+    )
+
     fig_dir = out / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
     wave = fig_dir / "sequence_waveform.png"
@@ -347,6 +364,20 @@ def main() -> int:
                 full_brain,
             ],
         )
+        f_err_sc = np.abs(
+            (qmt_fit["F"] - lit["F"])[sc_mask_bool & np.isfinite(lit["F"])]
+        )
+        f_error_clim = (
+            float(np.percentile(f_err_sc, 99)) if f_err_sc.size else 0.04
+        )
+        f_error_clim = float(np.clip(f_error_clim, 0.025, 0.06))
+        qmt_caption = (
+            "Official qMT nmae in metrics.json reports single-compartment white matter only "
+            f"(qMT_F_WM / qMT_kr_WM). Truth and error here use single-compartment voxels; "
+            "mixed voxels are blank. CSF F and kr are weakly constrained. Error colorbars "
+            f"are scaled for WM/GM readability (F ±{f_error_clim:.3f}; kr ±10 /s); "
+            "CSF residuals may saturate."
+        )
         save_map_comparison(
             fig_dir / "qmt_maps.png",
             [
@@ -355,7 +386,9 @@ def main() -> int:
                 (mtv_out["CoilGain"], data.get("CoilGain_true", mtv_out["CoilGain"]), "Coil gain"),
             ],
             mask,
-            compare_masks=[wm_only, wm_only, full_brain],
+            compare_masks=[sc_mask_bool, sc_mask_bool, full_brain],
+            error_clims=[f_error_clim, 10.0, None],
+            figure_caption=qmt_caption,
         )
         save_wta_boundary_diagnostic(
             fig_dir / "maps_wta_boundary_diagnostic.png",

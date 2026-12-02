@@ -29,6 +29,8 @@ def save_map_comparison(
     *,
     compare_mask: np.ndarray | None = None,
     compare_masks: list[np.ndarray] | None = None,
+    error_clims: list[float | None] | None = None,
+    figure_caption: str | None = None,
 ) -> None:
     """Each entry: (estimate, reference, title).
 
@@ -39,6 +41,8 @@ def save_map_comparison(
     n = len(maps)
     if compare_masks is not None and len(compare_masks) != n:
         raise ValueError("compare_masks must match the number of map rows")
+    if error_clims is not None and len(error_clims) != n:
+        raise ValueError("error_clims must match the number of map rows")
     fig, axes = plt.subplots(n, 3, figsize=(9, 2.8 * n), squeeze=False)
     for i, (est, ref, title) in enumerate(maps):
         if compare_masks is not None:
@@ -64,13 +68,29 @@ def save_map_comparison(
                 )
             else:
                 err = np.where(row_compare, est - ref, np.nan)
-                lim = np.nanmax(np.abs(err))
-                lim = max(lim, 1e-12)
+                if error_clims is not None and error_clims[i] is not None:
+                    lim = float(error_clims[i])
+                else:
+                    err_vals = err[np.isfinite(err)]
+                    lim = float(np.nanmax(np.abs(err_vals))) if err_vals.size else 1e-12
+                    lim = max(lim, 1e-12)
                 im = ax.imshow(err, cmap="coolwarm", vmin=-lim, vmax=lim)
             ax.set_title(f"{title} {lbl}")
             ax.axis("off")
             fig.colorbar(im, ax=ax, fraction=0.046)
-    fig.tight_layout()
+    if figure_caption:
+        fig.tight_layout(rect=(0, 0.05, 1, 0.98))
+        fig.text(
+            0.5,
+            0.01,
+            figure_caption,
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            wrap=True,
+        )
+    else:
+        fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=120)
     plt.close(fig)

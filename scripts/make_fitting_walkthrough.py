@@ -2,7 +2,8 @@
 """Build a fitting walkthrough GIF from one real seed-42 BrainWeb run.
 
 Frames are taken only from arrays of that run (contrast volumes and fitted
-maps). Curves use the mean signal of three locked single-tissue ROIs, then
+maps). Curves use the mean non-exchanging multi-compartment signal in three locked
+tissue ROIs on winner-take-all labels, then
 the same closed-form T1/T2/MTR/MTsat and Sled–Pike qMT fitters on each
 mean curve. This script does not invent optimizer iterates, does not
 photograph maps.png, and does not write the official hero figures
@@ -42,7 +43,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from auto_qmri.brainweb_phantom import build_digital_brain_phantom
+from auto_qmri.brainweb_phantom import (
+    build_digital_brain_phantom,
+    mixed_compartment_mask,
+    single_compartment_mask,
+)
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
 from auto_qmri.qmrlab.mt_sat import fit_mtsat
 from auto_qmri.qmrlab.qmt_spgr import T2F_DEFAULT, T2R_DEFAULT, _fit_voxel
@@ -100,9 +105,26 @@ FOOTER_FULL = (
     "Not a clinical diagnostic tool. Not in-vivo or scanner validation. "
     "The circular WM/GM/CSF disk is not this object."
 )
-CSF_HONESTY = (
-    "At the CSF ROI (mean of 49 mask voxels, center row 91, col 85), fitted F is 0.00083, "
-    "near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0)."
+def format_csf_honesty(f: float, kr: float) -> str:
+    """Public CSF qMT honesty line (typography: kr in /s, not s⁻¹)."""
+    f_txt = f"{f:.5f}" if abs(f) < 0.05 else f"{f:.4f}"
+    tail = (
+        "near the lower bound of 0.0001, so kr is weakly constrained"
+        if f < 0.001
+        else "so F and kr are weakly constrained"
+    )
+    return (
+        f"At the CSF ROI (mean of 49 mask voxels, center row 91, col 85), fitted F is {f_txt}, "
+        f"{tail} (fit {kr:.2f} /s; design kr 0 /s)."
+    )
+
+
+ROI_SIGNAL_CAPTION = (
+    "Measured points are the mean signal in three locked tissue ROIs (white matter, gray matter, "
+    "and CSF) on winner-take-all labels. They do not overlap. WM is 44 single-compartment and "
+    "5 mixed with GM; GM is 4 single-compartment and 45 mixed with CSF; CSF is 49/49 "
+    "single-compartment. Curves use the non-exchanging multi-compartment signal sum from this run, "
+    "not winner-take-all paint alone."
 )
 
 # Expected rounded ROI-mean fits (seed 42), for a sanity check after recomputing.
@@ -122,9 +144,9 @@ PLEX_VAR = Path(
     "/usr/share/fonts/truetype/sand-box/google/IBM Plex Sans/IBMPlexSans-VariableFont_wdth,wght.ttf"
 )
 PLEX_STATIC = {
-    400: Path("/workspace/auto-qMRI-Agent-readme-draft/tools/fonts/IBMPlexSans-Regular.ttf"),
-    500: Path("/workspace/auto-qMRI-Agent-readme-draft/tools/fonts/IBMPlexSans-Medium.ttf"),
-    600: Path("/workspace/auto-qMRI-Agent-readme-draft/tools/fonts/IBMPlexSans-SemiBold.ttf"),
+    400: ROOT / "tools" / "fonts" / "IBMPlexSans-Regular.ttf",
+    500: ROOT / "tools" / "fonts" / "IBMPlexSans-Medium.ttf",
+    600: ROOT / "tools" / "fonts" / "IBMPlexSans-SemiBold.ttf",
 }
 
 
@@ -401,7 +423,25 @@ def _mean_curve(volume: np.ndarray, roi: np.ndarray) -> np.ndarray | float:
     return data[roi].mean(axis=0).astype(np.float64)
 
 
-def fit_roi_mean_curves(contrasts, phantom, rois: dict[str, np.ndarray], records: dict[str, dict]) -> dict[str, dict]:
+def roi_compartment_counts(
+    roi: np.ndarray, compartments: list[dict]
+) -> dict[str, int]:
+    single = single_compartment_mask(compartments)
+    mixed = mixed_compartment_mask(compartments)
+    return {
+        "single_compartment_voxels": int(np.count_nonzero(roi & single)),
+        "mixed_voxels": int(np.count_nonzero(roi & mixed)),
+    }
+
+
+def fit_roi_mean_curves(
+    contrasts,
+    phantom,
+    rois: dict[str, np.ndarray],
+    records: dict[str, dict],
+    *,
+    verify_expected_fits: bool = True,
+) -> dict[str, dict]:
     """Average each ROI's signals, then run the official closed-form / Sled–Pike fitters."""
     fa = np.asarray(contrasts["VFA_FA"], dtype=np.float64)
     tr = float(contrasts["VFA_TR"])
@@ -433,27 +473,28 @@ def fit_roi_mean_curves(contrasts, phantom, rois: dict[str, np.ndarray], records
             "F": float(np.mean(np.asarray(phantom.F)[roi])),
             "kr": float(np.mean(np.asarray(phantom.kr)[roi])),
         }
-        expected = EXPECTED_ROI_FITS[name]
-        if name == "CSF":
-            ok = (
-                round(t1, 3) == expected["T1"]
-                and round(t2, 3) == expected["T2"]
-                and abs(f_val - expected["F"]) < 5e-6
-                and round(kr_val, 2) == expected["kr"]
-            )
-        else:
-            t2_ok = round(t2, 4) == expected["T2"] or round(t2, 3) == expected["T2"]
-            ok = (
-                round(t1, 3) == expected["T1"]
-                and t2_ok
-                and abs(f_val - expected["F"]) < 5e-5
-                and round(kr_val, 2) == expected["kr"]
-            )
-        if not ok:
-            raise SystemExit(
-                f"ROI-mean fits for {name} do not match the expected table: "
-                f"T1={t1:.6f} T2={t2:.6f} F={f_val:.8f} kr={kr_val:.6f}"
-            )
+        if verify_expected_fits:
+            expected = EXPECTED_ROI_FITS[name]
+            if name == "CSF":
+                ok = (
+                    round(t1, 3) == expected["T1"]
+                    and round(t2, 3) == expected["T2"]
+                    and abs(f_val - expected["F"]) < 5e-6
+                    and round(kr_val, 2) == expected["kr"]
+                )
+            else:
+                t2_ok = round(t2, 4) == expected["T2"] or round(t2, 3) == expected["T2"]
+                ok = (
+                    round(t1, 3) == expected["T1"]
+                    and t2_ok
+                    and abs(f_val - expected["F"]) < 5e-5
+                    and round(kr_val, 2) == expected["kr"]
+                )
+            if not ok:
+                raise SystemExit(
+                    f"ROI-mean fits for {name} do not match the expected table: "
+                    f"T1={t1:.6f} T2={t2:.6f} F={f_val:.8f} kr={kr_val:.6f}"
+                )
         out[name] = {
             "center": (rec["center_row"], rec["center_col"]),
             "voxel_count": rec["voxel_count"],
@@ -1014,7 +1055,13 @@ def left_grid(
     return panel
 
 
-def load_run(scratch: Path, official_metrics: Path, phantom) -> dict:
+def load_run(
+    scratch: Path,
+    official_metrics: Path,
+    phantom,
+    *,
+    isolated_candidate: bool = False,
+) -> dict:
     metrics_path = scratch / "metrics.json"
     maps_path = scratch / "fitted_maps.npz"
     contrasts_path = scratch / "contrasts.npz"
@@ -1027,13 +1074,14 @@ def load_run(scratch: Path, official_metrics: Path, phantom) -> dict:
             )
     official = load_json(official_metrics)
     scratch_metrics = load_json(metrics_path)
-    diffs = compare_stats(official, scratch_metrics)
-    if diffs:
-        raise SystemExit(
-            "Scratch metrics.stats do not match the committed official metrics.json. "
-            "Not rendering.\n" + "\n".join(diffs)
-        )
-    assert_readme_typography(official["stats"])
+    if not isolated_candidate:
+        diffs = compare_stats(official, scratch_metrics)
+        if diffs:
+            raise SystemExit(
+                "Scratch metrics.stats do not match the committed official metrics.json. "
+                "Not rendering.\n" + "\n".join(diffs)
+            )
+        assert_readme_typography(official["stats"])
 
     contrasts = np.load(contrasts_path)
     fitted = np.load(maps_path)
@@ -1051,11 +1099,27 @@ def load_run(scratch: Path, official_metrics: Path, phantom) -> dict:
         raise SystemExit("Recomputed MESE T2 does not match fitted_maps.npz T2 from this run.")
 
     roi_masks, roi_records = choose_rois(phantom.labels, mask)
-    roi_fits = fit_roi_mean_curves(contrasts, phantom, roi_masks, roi_records)
+    compartments = getattr(phantom, "brainweb_compartments", None)
+    if compartments is not None:
+        for name in TISSUE_ORDER:
+            roi_records[name]["compartments"] = roi_compartment_counts(
+                roi_masks[name], compartments
+            )
+    roi_fits = fit_roi_mean_curves(
+        contrasts,
+        phantom,
+        roi_masks,
+        roi_records,
+        verify_expected_fits=not isolated_candidate,
+    )
+    csf = roi_fits["CSF"]["fits"]
+    csf_honesty = format_csf_honesty(csf["F"], csf["kr"])
     angles, offsets = default_qmt_protocol()
     return {
         "official": official,
+        "isolated_candidate": isolated_candidate,
         "scratch_metrics": scratch_metrics,
+        "csf_honesty": csf_honesty,
         "contrasts": contrasts,
         "fitted": fitted,
         "mask": mask,
@@ -1271,9 +1335,9 @@ def legend_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Image
     panel = blank_panel(width, height)
     draw = ImageDraw.Draw(panel)
     y = 8
-    draw.text((8, y), "Single-tissue ROIs", font=fonts["chip"], fill=INK, anchor="lt")
+    draw.text((8, y), "Locked tissue ROIs", font=fonts["chip"], fill=INK, anchor="lt")
     y += _line_step(fonts["chip"]) + 8
-    intro = "The three ROIs do not overlap."
+    intro = "WTA label disks; mean signals use the compartment-sum forward model."
     for line in _wrap(intro, fonts["body"], width - 16):
         draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
         y += _line_step(fonts["body"])
@@ -1282,9 +1346,12 @@ def legend_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Image
         rec = run["roi_records"][name]
         swatch = tuple(int(0.28 * c + 0.72 * 255) for c in TISSUE_COLOR[name])
         draw.rectangle([8, y + 2, 22, y + 16], outline=TISSUE_COLOR[name], width=2, fill=swatch)
+        comp = rec.get("compartments", {})
+        sc = comp.get("single_compartment_voxels", "?")
+        mx = comp.get("mixed_voxels", "?")
         text = (
-            f"{name}:  n = {rec['voxel_count']}    "
-            f"center (row {rec['center_row']}, col {rec['center_col']})"
+            f"{name}:  n = {rec['voxel_count']}  sc {sc}  mix {mx}  "
+            f"({rec['center_row']}, {rec['center_col']})"
         )
         draw.text((30, y), text, font=fonts["table"], fill=TISSUE_COLOR[name], anchor="lt")
         y += 24
@@ -1294,13 +1361,24 @@ def legend_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Image
 def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Image:
     panel = blank_panel(width, height)
     draw = ImageDraw.Draw(panel)
-    rows = metrics_rows(run["official"]["stats"])
+    isolated = bool(run.get("isolated_candidate"))
+    stats = run["scratch_metrics"]["stats"] if isolated else run["official"]["stats"]
+    rows = metrics_rows(stats)
     y = 8
-    draw.text((8, y), "Official whole-slice hero metrics (seed 42)", font=fonts["medium"], fill=INK, anchor="lt")
+    title = (
+        "Whole-slice metrics (compartment-sum run, seed 42)"
+        if isolated
+        else "Official whole-slice hero metrics (seed 42)"
+    )
+    draw.text((8, y), title, font=fonts["medium"], fill=INK, anchor="lt")
     y += _line_step(fonts["medium"]) + 6
     note = (
-        "MTsat R² is 0.9996 (JSON 0.999559), not 1.000. "
-        "White-matter F and kr R² stay undefined. These are whole-slice figures, not ROI averages."
+        "Scratch metrics from this forward-model run; not the committed docs/demo_outputs/metrics.json."
+        if isolated
+        else (
+            "MTsat R² is 0.9996 (JSON 0.999559), not 1.000. "
+            "White-matter F and kr R² stay undefined. These are whole-slice figures, not ROI averages."
+        )
     )
     for line in _wrap(note, fonts["body"], width - 16):
         draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
@@ -1371,7 +1449,7 @@ def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Imag
             draw.line([(8, y - 3), (width - 12, y - 3)], fill=RULE, width=1)
             y += 2
     y += 10
-    for line in _wrap(CSF_HONESTY, fonts["body"], width - 16):
+    for line in _wrap(run["csf_honesty"], fonts["body"], width - 16):
         draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
         y += _line_step(fonts["body"])
     return panel
@@ -1428,7 +1506,7 @@ def build_frames(
     pack(
         "Signal and model walkthrough",
         "BrainWeb subject 04, mid-axial z = 182, seed 42. Educational digital phantom, not an in-vivo scan.\n"
-        "Measured points are the mean signal in three single-tissue ROIs (white matter, gray matter, and CSF). The ROIs do not overlap.",
+        + ROI_SIGNAL_CAPTION,
         FOOTER_RUNNING + "\n" + FOOTER_FULL,
         single(phantom.PD, "PD_outline", "Proton density (phantom outline)", "PD"),
         voxel_panel,
@@ -1583,7 +1661,7 @@ def build_frames(
     pack(
         "qMT preparations and Sled–Pike RP model",
         "Fifteen measured points are the mean qMT signal in each ROI. The Sled–Pike RP curve is fitted to that mean curve, with R1r fixed equal to the VFA R1f of the same ROI. Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset.\n"
-        + CSF_HONESTY,
+        + run["csf_honesty"],
         FOOTER_RUNNING,
         left_grid(
             [
@@ -1604,7 +1682,7 @@ def build_frames(
     pack(
         "Fitted qMT maps",
         "F and kr from the voxel-wise Sled–Pike RP fit (qmt-step 1, R1f from VFA, CSF not clamped). The curves are the ROI-mean qMT fits.\n"
-        + CSF_HONESTY,
+        + run["csf_honesty"],
         FOOTER_RUNNING,
         left_grid(
             [
@@ -1624,7 +1702,7 @@ def build_frames(
     pack(
         "qMT: reference, fit, and error",
         "Design F and kr | fitted maps | fit minus design. White-matter kr on the whole-slice maps keeps a small bias from fixing R1r equal to the VFA R1f (about +0.56 /s).\n"
-        + CSF_HONESTY,
+        + run["csf_honesty"],
         FOOTER_RUNNING,
         left_grid(
             [
@@ -1646,7 +1724,7 @@ def build_frames(
     pack(
         "Internal-consistency metrics (seed 42)",
         "The upper table is the official whole-slice hero summary (seed 42). MTsat R² is 0.9996 (JSON 0.999559), not 1.000. White-matter F and kr R² stay undefined. The lower table is the ROI-mean curve fits from this same run; it does not replace the official table.\n"
-        + CSF_HONESTY,
+        + run["csf_honesty"],
         FOOTER_RUNNING + "\n" + FOOTER_FULL,
         left_grid(
             [
@@ -1922,7 +2000,7 @@ def write_meta(
         "phantom": "brain",
         "qmt_step": 1,
         "scratch_command": "python scripts/run_demo.py --phantom brain --seed 42 --out /tmp/aqmri-fitting-src --qmt-step 1",
-        "metrics_stats_match_official": True,
+        "metrics_stats_match_official": not run.get("isolated_candidate"),
         "grid": {
             "ny": int(run["phantom"].ny),
             "nx": int(run["phantom"].nx),
@@ -1942,13 +2020,18 @@ def write_meta(
             "GM (57, 45) n=49, CSF (91, 85) n=49. No overlap."
         ),
         "curve_rule": (
-            "Curves and tabulated ROI fits use the mean signal of each ROI, then the same "
+            "Curves and tabulated ROI fits use the mean non-exchanging multi-compartment signal "
+            "of each ROI (from contrasts.npz of this scratch run), then the same "
             "closed-form T1/T2/MTR/MTsat and Sled–Pike qMT (_fit_voxel, R1f = 1 / that ROI's "
             "VFA T1, R1r fixed equal to that R1f) on that mean curve. They are not the "
             "arithmetic mean of voxel-level fitted maps."
         ),
+        "roi_compartment_counts": {
+            name: rois_public[name] | {"compartments": run["roi_records"][name].get("compartments")}
+            for name in TISSUE_ORDER
+        },
         "roi_mean_fits": roi_fits_public,
-        "csf_honesty": CSF_HONESTY,
+        "csf_honesty": run["csf_honesty"],
         "display_windows": {key: [float(a), float(b)] for key, (a, b) in windows.items()},
         "window_rule": "One fixed window per map, taken from the finished array (1st–99th percentile for MTR/MTsat, 0-to-99th otherwise). Contrast families share one window. Frames are not autoscaled. Slices are nearest-neighbour, with no smoothing, denoising, or interpolation to look in-vivo.",
         "roi_residuals": residuals,
@@ -1986,6 +2069,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Independent directory for new walkthrough files. Must not be docs/demo_outputs/.",
     )
     parser.add_argument("--no-mp4", action="store_true", help="Skip the optional mp4")
+    parser.add_argument(
+        "--isolated-candidate",
+        action="store_true",
+        help="Do not require scratch metrics to match committed docs/demo_outputs/metrics.json "
+        "(compartment-sum forward-model candidates).",
+    )
     return parser.parse_args(argv)
 
 
@@ -2002,7 +2091,12 @@ def main(argv: list[str] | None = None) -> int:
     official_paths_are_protected(docs, official_before)
 
     phantom = build_digital_brain_phantom()
-    run = load_run(args.scratch, args.official_metrics, phantom)
+    run = load_run(
+        args.scratch,
+        args.official_metrics,
+        phantom,
+        isolated_candidate=args.isolated_candidate,
+    )
     windows = display_windows(run)
     residuals = roi_residuals(run)
     fonts = _load_fonts()
