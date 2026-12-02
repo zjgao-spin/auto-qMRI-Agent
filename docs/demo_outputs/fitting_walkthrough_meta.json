@@ -1,0 +1,208 @@
+{
+  "object": "BrainWeb subject 04, mid-axial z = 182, stored slice 217\u00d7181, in-plane subsample 2",
+  "seed": 42,
+  "phantom": "brain",
+  "qmt_step": 1,
+  "scratch_command": "python scripts/run_demo.py --phantom brain --seed 42 --out /tmp/aqmri-fitting-src --qmt-step 1",
+  "metrics_stats_match_official": true,
+  "voxels": {
+    "WM": {
+      "row": 110,
+      "col": 88,
+      "centroid_row": 110.20010531858873,
+      "centroid_col": 89.75153589608566,
+      "distance_to_centroid": 1.7629294182706456
+    },
+    "GM": {
+      "row": 102,
+      "col": 90,
+      "centroid_row": 100.75267981979182,
+      "centroid_col": 90.80643156750038,
+      "distance_to_centroid": 1.485307882230376
+    },
+    "CSF": {
+      "row": 101,
+      "col": 87,
+      "centroid_row": 101.21515892420538,
+      "centroid_col": 86.90220048899755,
+      "distance_to_centroid": 0.23634319752752778
+    }
+  },
+  "voxel_rule": "Masked voxel of each tissue closest to that tissue's centroid. Coordinates were not moved after residuals were inspected.",
+  "display_windows": {
+    "VFA": [
+      0.0,
+      0.05748734557610119
+    ],
+    "MESE": [
+      0.0,
+      0.9664015971958677
+    ],
+    "PDw": [
+      0.0,
+      0.08339413814246655
+    ],
+    "T1w": [
+      0.0,
+      0.05637572892010212
+    ],
+    "MTon": [
+      0.0,
+      0.0653461180627346
+    ],
+    "MToff": [
+      0.0,
+      0.08348091505467892
+    ],
+    "PD_outline": [
+      0.0,
+      0.9960784316062927
+    ],
+    "T1": [
+      0.0,
+      4.09455132484436
+    ],
+    "T2": [
+      0.0,
+      0.3405032530426979
+    ],
+    "PD": [
+      0.0,
+      1.0248770713806152
+    ],
+    "MTR": [
+      -0.4777711555361748,
+      37.5859489440918
+    ],
+    "MTsat": [
+      -0.005813881987705827,
+      1.8452364802360535
+    ],
+    "MTV": [
+      0.0,
+      0.4436801001429558
+    ],
+    "qMT_F": [
+      0.0,
+      0.2449982985854149
+    ],
+    "qMT_kr": [
+      0.0,
+      30.554221153259277
+    ],
+    "T1_err": [
+      -2.9255332946777344,
+      2.9255332946777344
+    ],
+    "T2_err": [
+      -0.7895917892456055,
+      0.7895917892456055
+    ],
+    "F_err": [
+      -0.49999597668647766,
+      0.49999597668647766
+    ],
+    "kr_err": [
+      -45.0,
+      45.0
+    ]
+  },
+  "window_rule": "One fixed window per map, taken from the finished array (1st\u201399th percentile for MTR/MTsat, 0-to-99th otherwise). Contrast families share one window. Frames are not autoscaled. Slices are nearest-neighbour, with no smoothing, denoising, or interpolation to look in-vivo.",
+  "voxel_residuals": {
+    "WM": {
+      "row": 110,
+      "col": 88,
+      "design": {
+        "T1": 1.1111111640930176,
+        "T2": 0.0714285746216774,
+        "F": 0.15000000596046448,
+        "kr": 25.0
+      },
+      "fit": {
+        "T1": 1.1227542161941528,
+        "T2": 0.07126639038324356,
+        "M0": 0.6942691206932068,
+        "PD": 0.634518027305603,
+        "MTR": 36.86408615112305,
+        "MTsat": 1.8061820268630981,
+        "MTV": 0.36548200249671936,
+        "F": 0.14458619058132172,
+        "kr": 26.7153263092041
+      },
+      "vfa_rmse": 7.352106789506196e-06,
+      "mese_rmse": 0.0007717877277215495,
+      "qmt_rmse": 0.002409226663048303
+    },
+    "GM": {
+      "row": 102,
+      "col": 90,
+      "design": {
+        "T1": 1.6666666269302368,
+        "T2": 0.10000000149011612,
+        "F": 0.07000000029802322,
+        "kr": 16.0
+      },
+      "fit": {
+        "T1": 1.6660120487213135,
+        "T2": 0.10143513232469559,
+        "M0": 0.7401362657546997,
+        "PD": 0.6749593019485474,
+        "MTR": 27.05494499206543,
+        "MTsat": 0.8316079378128052,
+        "MTV": 0.325040727853775,
+        "F": 0.06675053387880325,
+        "kr": 17.679121017456055
+      },
+      "vfa_rmse": 4.0690148783060686e-05,
+      "mese_rmse": 0.0021791144700671525,
+      "qmt_rmse": 0.002488841226995039
+    },
+    "CSF": {
+      "row": 101,
+      "col": 87,
+      "design": {
+        "T1": 4.0,
+        "T2": 0.3333333432674408,
+        "F": 0.0,
+        "kr": 0.0
+      },
+      "fit": {
+        "T1": 3.894136428833008,
+        "T2": 0.33242225646972656,
+        "M0": 1.1026538610458374,
+        "PD": 1.0058672428131104,
+        "MTR": 0.12705841660499573,
+        "MTsat": -0.002146028447896242,
+        "MTV": -0.005867237225174904,
+        "F": 0.00013788438809569925,
+        "kr": 27.698486328125
+      },
+      "vfa_rmse": 0.000162885125856224,
+      "mese_rmse": 0.0014414615146104608,
+      "qmt_rmse": 0.0021331120812566875
+    }
+  },
+  "residual_note": "Residuals at the centroid voxels are recorded for reviewers. When CSF F is near zero, kr is weakly determined; that value was not hidden by moving the voxel.",
+  "official_sha256": {
+    "demo_preview.gif": "252bac5be5e0e670133de43e70560522ac7d155031492dcf6c1d8716933cca5e",
+    "sequence_waveform.png": "9904b9d10e44d6b03acaae23617c82d39623fd288a3054f311369ce9aee82e6d",
+    "method_schematic.png": "2fc31c4deff36b741fd93ba2b15bbb2c22b3420269785b289e1fccfe689bfa8f",
+    "demo_overview.png": "2845a757ee203649f96781feea3a56b0b88c21d1d307167915c5e358bf824a5a",
+    "metrics.json": "53379f32636b2cd42ff0cc0e8f064a6d7be0f9cab9f8d11793e3e498bd16cece"
+  },
+  "outputs": {
+    "fitting_walkthrough.gif": "fitting_walkthrough.gif",
+    "fitting_walkthrough_keyframes.png": "fitting_walkthrough_keyframes.png",
+    "fitting_walkthrough_meta.json": "fitting_walkthrough_meta.json",
+    "signals_and_fits.npz": "/tmp/aqmri-fitting-src/signals_and_fits.npz",
+    "fitting_walkthrough.mp4": "fitting_walkthrough.mp4"
+  },
+  "script": "scripts/make_fitting_walkthrough.py",
+  "command_argv": [
+    "scripts/make_fitting_walkthrough.py",
+    "--scratch",
+    "/tmp/aqmri-fitting-src",
+    "--out-dir",
+    "docs/demo_outputs"
+  ]
+}
