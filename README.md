@@ -8,7 +8,7 @@ Educational digital-phantom demo of a Pulseq → simulation → qMRLab-style fit
 
 The loop is **pypulseq** sequences, a single-pool signal (MRzero on the circular disk, analytic spoiled GRE on the BrainWeb hero) plus a **Sled–Pike RP** two-pool model, and **qMRLab-style** fitting in Python. The maps are T1, T2, PD, MTR, MTsat, qMT, and MTV. Cite qMRLab. No qMRLab, hMRI, or other GPL source is copied. This repository is MIT; the MRzero-Core dependency is AGPL-3.0 (see [License](#license)).
 
-The figures in [Demo](#demo) are BrainWeb subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The circular WM / GM / CSF disk is the MRzero and recovery-test path. That disk is not a brain. The [reconstruction](#reconstruction) section uses the same disk for Cartesian CG-SENSE. That section is not another quantitative map.
+The figures in [Demo](#demo) are BrainWeb subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The circular WM / GM / CSF disk is the MRzero and recovery-test path. That disk is not a brain. The [reconstruction](#reconstruction) section is Cartesian CG-SENSE on that disk and, separately, on this same BrainWeb slice. That section is not another quantitative map. The BrainWeb recon slice is a digital phantom, not in-vivo and not a patient.
 
 ## Quick start
 
@@ -18,6 +18,7 @@ pip install -r requirements.txt
 python scripts/run_demo.py --phantom brain   # BrainWeb slice (README figures)
 python scripts/run_demo.py                   # circular 32×32 + MRzero VFA/T2
 python scripts/run_recon_demo.py             # Cartesian CG-SENSE on the circular disk
+python scripts/run_recon_demo.py --phantom brainweb --seed 42  # same path, BrainWeb hero slice
 ```
 
 | Command | Phantom | VFA / MESE |
@@ -87,7 +88,7 @@ This repository is a thin Python end-to-end educational demo. It is not a replac
 |------|------|------------------------|
 | [Pulseq](https://github.com/pulseq/pulseq) | Open `.seq` pulse-sequence standard | Demo sequences are written in that format. They have not been run on a scanner. |
 | [pypulseq](https://github.com/pulseq/pypulseq) | Python package for Pulseq sequence design | Used to write the `.seq` files. |
-| [MRzero-Core](https://github.com/MRsources/MRzero-Core) | Isochromat simulation of Pulseq sequences (AGPL-3.0) | Single-pool spoilt GRE and spin echo on the circular phantom. The BrainWeb hero does not use it for VFA/T2. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)). |
+| [MRzero-Core](https://github.com/MRsources/MRzero-Core) | Isochromat simulation of Pulseq sequences (AGPL-3.0) | Single-pool spoilt GRE and spin echo on the circular phantom. The BrainWeb hero does not use it for VFA/T2. The Cartesian CG-SENSE path does not call it either. MRzero does not model MT ([FAQ](https://mrsources.github.io/MRzero-Core/faq.html)). |
 | [qMRLab](https://github.com/qMRLab/qMRLab) | Quantitative MRI simulation, fitting, and protocols | Python reimplementation of a few models, including Sled–Pike RP `qmt_spgr`. Not qMRLab's qMT toolbox, and no upstream source is copied. |
 | [hMRI](https://github.com/hMRI-group/hMRI-toolbox) | SPM toolbox for MPM / MTsat | Neighboring tool. GPL-2.0 source is not copied. |
 | [QUIT](https://github.com/spinicist/QUIT) | C++ quantitative MRI tools | Neighboring tool. |
@@ -120,7 +121,7 @@ This repository is a thin Python end-to-end educational demo. It is not a replac
 
 ## Reconstruction
 
-This is not another quantitative map. It is Cartesian conjugate-gradient SENSE on the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots in the figure are the disk's CSF compartments. At this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain.
+This is not another quantitative map. It is Cartesian conjugate-gradient SENSE. The first result is the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots in the disk figure are the disk's CSF compartments. At this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain. The [BrainWeb hero slice](#brainweb-hero-slice) below is a separate run on the digital phantom.
 
 The figure is one run of `python scripts/run_recon_demo.py` (seed 42). It shows the pypulseq waveform, the method, and the results together. Regenerate with that command. The waveform draws four of the 32 played TRs, ky rows 0, 32, 16, and 62, so the DC line and both edges are visible. Consecutive early lines would have almost the same phase-encode area. The acquisition itself plays every even ky row.
 
@@ -150,6 +151,34 @@ This reconstruction path does not call MRzero. The repository stays MIT; the MRz
 This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021 (*CG-SENSE revisited*, the first ISMRM reproducibility challenge). That challenge reconstructed radial multi-coil in-vivo brain and heart data. Submissions differed on density compensation, Tikhonov regularization, and early stopping. This demo does not use that data, does not implement a NUFFT or gridding, and does not claim those error tables.
 
 Exact record: [`docs/demo_outputs/recon_cgsense_metrics.json`](docs/demo_outputs/recon_cgsense_metrics.json).
+
+### BrainWeb hero slice
+
+The same Cartesian path also runs on the official BrainWeb hero geometry: subject 04, mid-axial **z = 182** (oval outline, lateral ventricles, basal ganglia). The object is `build_digital_brain_phantom` on `data/brainweb/brainweb_subj04_slice182_sub2.npz`, Ernst-weighted at the measured echo, with the same synthetic coil maps, k-space SNR 30, flip 20°, requested TR 15 ms, R = 2 sampling, zero-filled Roemer baseline, and unregularized CG-SENSE. The slice is a digital phantom. It is not in-vivo, and it is not a patient. It is not the circular disk.
+
+The stored hero slice is **217×181** after the loader's anterior-up flip. That file is already an in-plane subsample 2 of the native 362×434×362 volume. The 0.5 mm spacing is the one documented in [`data/brainweb/README.md`](data/brainweb/README.md); the npz has no voxel-size field. Both stored lengths are odd. The trailing row and the trailing column are empty background, so they are dropped and the recon grid is **216×180**. Kept voxels are stored rows 0 through 215 and columns 0 through 179, copied with no interpolation. The further downsample factor is **1**. Voxel size on this grid is 1.0 mm. The field of view is 216 mm × 180 mm (JSON `fov_y_m` 0.216, `fov_x_m` 0.18). Magnitude NRMSE is inside the brain mask on this 216×180 processed grid. It is not a score on the native 0.5 mm volume, and it is not a score on the 217×181 stored slice. The qMRI hero figures stay on that stored slice. They are not redrawn here.
+
+The npz `source` string names the export that wrote the file. This reconstruction does not import or call that package. It is not an MRzero isochromat simulation.
+
+The figure is one run of `python scripts/run_recon_demo.py --phantom brainweb --seed 42`. It shows the pypulseq waveform, the method, and the results together. Regenerate with that command. The waveform draws four of the 108 played TRs, ky rows 0, 108, 54, and 214, so the DC line and both edges are visible. The acquisition plays every second ky row, including DC.
+
+![Cartesian CG-SENSE on the processed BrainWeb slice: spoiled-GRE waveform, method, and results](docs/demo_outputs/recon_cgsense_brainweb_overview.png)
+
+The played TR is 14.99 ms. The echo time is 2.47 ms. ADC samples sit `1.74e-05` cycles/m off the kx FFT bin (JSON `1.736304915311848e-05`), which is `3.13e-06` of a bin, and `5.84e-11` cycles/m off ky (JSON `5.837819117004983e-11`). That offset is gradient-raster rounding. The reconstruction uses the ideal orthonormal DFT, the same encoding as the disk. It does not grid these waveform samples.
+
+| Reconstruction | NRMSE |
+|----------------|-------|
+| Fully sampled Roemer | 0.0085 |
+| Zero-filled Roemer | 0.3468 |
+| CG-SENSE | 0.0218 |
+
+The JSON is not rounded. The figure prints four decimal places. The JSON values are 0.008464269998723996, 0.34683586309761816, and 0.021831810735084306. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 4.98×10⁻⁹ (JSON `4.98e-09`). The CG NRMSE is about 2.6 times the fully sampled noise. That gap is noise amplification from these coils on this slice. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. No Tikhonov term was added.
+
+There is no off-resonance, no decay during the readout, and no noise correlation between coils. Sensitivities are the known synthetic maps. They are not estimated from k-space.
+
+This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021. The current path is only the Cartesian FFT case with known sensitivities.
+
+Exact record: [`docs/demo_outputs/recon_cgsense_brainweb_metrics.json`](docs/demo_outputs/recon_cgsense_brainweb_metrics.json).
 
 ## Phantom parameters
 
@@ -200,7 +229,7 @@ Community Pulseq material. This repository is not course content.
 
 ## Next increments (not in this demo)
 
-Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Cartesian R = 2 CG-SENSE with known synthetic sensitivities is the [reconstruction](#reconstruction) section. Still not in this demo:
+Reported qMT is the Sled–Pike RP `qmt_spgr` voxel fit above. Cartesian R = 2 CG-SENSE with known synthetic sensitivities is the [reconstruction](#reconstruction) section, on the circular disk and on the processed BrainWeb hero slice (216×180 even crop of the 217×181 stored slice; further downsample factor 1). Still not in this demo:
 
 - Continuous-wave, Ramani, `qmt_sirfse`, `qmt_bssfp`, ihMT, and spin-lock. A Yarnykh option exists in the fitter and is not the reported path.
 - The Mezer spline receive profile (`mtv_mrQ` spline B1−). It was not added. White matter here is a single T1, so an R1 regression inside WM is singular. A WM-only smoothing spline did not reduce design-referenced MTV error relative to the Gaussian smooth of white-matter M0, and that smooth still runs low. A two-tissue quadratic improved the circular disk and increased coil-shape error on the BrainWeb slice, so it is not used.

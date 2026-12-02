@@ -175,31 +175,44 @@ def cartesian_spoiled_gre(
     *,
     tr: float = 15e-3,
     flip_deg: float = 20.0,
+    ny: int | None = None,
+    fov_y: float | None = None,
 ) -> pp.Sequence:
     """Non-selective 2D Cartesian spoiled GRE for one set of phase-encode lines.
 
     Readout samples are placed on the orthonormal FFT grid
-    ``fftshift(fftfreq(n)) * n / fov`` (cycles per metre). Phase-encode index
-    ``ky`` is the row of that shifted grid: its ky is ``(ky - n/2) / fov``.
-    A half-dwell shift on the prephaser is what puts the ADC samples on that
-    grid rather than halfway between bins.
+    ``fftshift(fftfreq(nx)) * nx / fov_x`` (cycles per metre). Phase-encode
+    index ``ky`` is the row of that shifted grid: its ky is
+    ``(ky - ny/2) / fov_y``. A half-dwell shift on the prephaser is what puts
+    the ADC samples on that grid rather than halfway between bins.
+
+    ``ny`` and ``fov_y`` default to ``n`` and ``fov``, which is the square
+    grid used by the circular-disk demo. A rectangular call is the BrainWeb
+    recon grid (readout along x, phase encode along y).
 
     The sequence is the acquisition waveform for the Cartesian CG-SENSE demo.
     It is not an MRzero simulation input in that demo.
     """
-    if n < 2 or n % 2 != 0:
-        raise ValueError(f"n must be an even integer >= 2, got {n}")
+    nx = int(n)
+    ny = nx if ny is None else int(ny)
+    fov_x = float(fov)
+    fov_y = fov_x if fov_y is None else float(fov_y)
+    if nx < 2 or nx % 2 != 0 or ny < 2 or ny % 2 != 0:
+        raise ValueError(
+            f"readout n={nx} and phase-encode ny={ny} must both be even integers >= 2"
+        )
     system = _system()
     seq = pp.Sequence(system)
-    deltak = 1.0 / float(fov)
+    deltak_x = 1.0 / fov_x
+    deltak_y = 1.0 / fov_y
     gx = pp.make_trapezoid(
-        channel="x", flat_area=float(n) * deltak, flat_time=2.56e-3, system=system
+        channel="x", flat_area=float(nx) * deltak_x, flat_time=2.56e-3, system=system
     )
     adc = pp.make_adc(
-        num_samples=int(n), duration=gx.flat_time, delay=gx.rise_time, system=system
+        num_samples=nx, duration=gx.flat_time, delay=gx.rise_time, system=system
     )
-    # Without the extra half-bin, sample centers fall at (i - n/2 + 0.5) / fov.
-    pre_area = -float(gx.area) / 2.0 - 0.5 * deltak
+    # Without the extra half-bin, sample centers fall at (i - nx/2 + 0.5) / fov_x.
+    pre_area = -float(gx.area) / 2.0 - 0.5 * deltak_x
     gx_pre = pp.make_trapezoid(channel="x", area=pre_area, duration=1.0e-3, system=system)
     gx_rew_area = -(pre_area + float(gx.area))
     gz_spoil = pp.make_trapezoid(channel="z", area=800, duration=1.0e-3, system=system)
@@ -225,10 +238,10 @@ def cartesian_spoiled_gre(
 
     indices = [int(k) for k in ky_indices]
     for ky_index in indices:
-        if ky_index < 0 or ky_index >= n:
-            raise ValueError(f"ky index {ky_index} is outside 0..{n - 1}")
+        if ky_index < 0 or ky_index >= ny:
+            raise ValueError(f"ky index {ky_index} is outside 0..{ny - 1}")
         rf = _rf_block(np.deg2rad(float(flip_deg)), system)
-        gy_area = (float(ky_index) - n / 2.0) * deltak
+        gy_area = (float(ky_index) - ny / 2.0) * deltak_y
         gy = pp.make_trapezoid(channel="y", area=gy_area, duration=1.0e-3, system=system)
         gx_rew = pp.make_trapezoid(channel="x", area=gx_rew_area, duration=1.0e-3, system=system)
         gy_rew = pp.make_trapezoid(channel="y", area=-gy_area, duration=1.0e-3, system=system)

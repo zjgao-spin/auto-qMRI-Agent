@@ -25,15 +25,27 @@ def plot_cartesian_waveform(seq: pp.Sequence, out_path: Path, title: str) -> Non
     plt.close(fig)
 
 
-def plot_cgsense_schematic(out_path: Path) -> None:
+def plot_cgsense_schematic(
+    out_path: Path,
+    *,
+    title: str | None = None,
+    texts: list[str] | None = None,
+    title_fontsize: int = 10,
+) -> None:
     """Four-step schematic. The title states what this recon is not."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    texts = [
-        "pypulseq\nCartesian spoiled GRE\nR = 2 ky lines",
-        "Ernst-weighted disk\n× synthetic coils\northonormal DFT",
-        "Zero-filled inverse DFT\n+ Roemer combination\n(baseline)",
-        "CG-SENSE\nEᴴE x = Eᴴ y\nno Tikhonov, no gridding",
-    ]
+    if texts is None:
+        texts = [
+            "pypulseq\nCartesian spoiled GRE\nR = 2 ky lines",
+            "Ernst-weighted disk\n× synthetic coils\northonormal DFT",
+            "Zero-filled inverse DFT\n+ Roemer combination\n(baseline)",
+            "CG-SENSE\nEᴴE x = Eᴴ y\nno Tikhonov, no gridding",
+        ]
+    if title is None:
+        title = (
+            "Known-sensitivity Cartesian CG-SENSE on the circular disk. "
+            "Not MRzero. Not radial. Not in vivo."
+        )
     fig, ax = plt.subplots(figsize=(11, 3.15))
     ax.set_xlim(0, 11)
     ax.set_ylim(0, 3.15)
@@ -52,10 +64,7 @@ def plot_cgsense_schematic(out_path: Path) -> None:
                 xytext=(x + 2.32, 1.62),
                 arrowprops=dict(arrowstyle="->", lw=1.5),
             )
-    ax.set_title(
-        "Known-sensitivity Cartesian CG-SENSE on the circular disk. Not MRzero. Not radial. Not in vivo.",
-        fontsize=10,
-    )
+    ax.set_title(title, fontsize=title_fontsize)
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
 
@@ -67,12 +76,30 @@ def _show_mag(ax, image: np.ndarray, title: str, vmin: float, vmax: float) -> No
     ax.set_yticks([])
 
 
-def plot_cgsense_overview(out_path: Path, result: dict, waveform_path: Path, schematic_path: Path) -> None:
+def plot_cgsense_overview(
+    out_path: Path,
+    result: dict,
+    waveform_path: Path,
+    schematic_path: Path,
+    *,
+    object_title: str = "Object (Ernst-weighted disk)",
+    suptitle: str | None = None,
+    note: str | None = None,
+    figsize: tuple[float, float] = (14, 13.0),
+    note_fontsize: float = 8,
+    suptitle_fontsize: float = 10,
+    height_ratios: tuple[float, float, float, float] | None = None,
+    width_ratios: tuple[float, float, float, float] | None = None,
+    top: float | None = None,
+) -> None:
     """One figure: sequence waveform, method, and reconstructions.
 
     Magnitude panels share the object scale. Error panels do not: each scale
     is that panel's own maximum, and the title carries the NRMSE so a quiet
     CG error map is not mistaken for a zero error.
+
+    The default titles are the circular-disk figure. Pass ``suptitle``,
+    ``note``, and ``object_title`` for another phantom.
     """
     from matplotlib.image import imread
 
@@ -92,8 +119,12 @@ def plot_cgsense_overview(out_path: Path, result: dict, waveform_path: Path, sch
     if vmax <= 0:
         vmax = 1.0
 
-    fig = plt.figure(figsize=(14, 13.0))
-    gs = fig.add_gridspec(4, 4, height_ratios=[1.35, 0.85, 1.05, 1.05], hspace=0.45, wspace=0.28)
+    fig = plt.figure(figsize=figsize)
+    ratios = [1.35, 0.85, 1.05, 1.05] if height_ratios is None else list(height_ratios)
+    widths = None if width_ratios is None else list(width_ratios)
+    gs = fig.add_gridspec(
+        4, 4, height_ratios=ratios, width_ratios=widths, hspace=0.45, wspace=0.28
+    )
 
     ax_w = fig.add_subplot(gs[0, 0:2])
     ax_w.imshow(imread(waveform_path))
@@ -121,7 +152,7 @@ def plot_cgsense_overview(out_path: Path, result: dict, waveform_path: Path, sch
         ax_c.set_yticks([])
 
     panels = [
-        (image, "Object (Ernst-weighted disk)"),
+        (image, object_title),
         (full, f"Fully sampled Roemer\nNRMSE {nrmse['fully_sampled_roemer']:.4f}"),
         (zero_filled, f"Zero-filled Roemer\nNRMSE {nrmse['zero_filled_roemer']:.4f}"),
         (reconstructed, f"CG-SENSE\nNRMSE {nrmse['cg_sense']:.4f}"),
@@ -138,22 +169,23 @@ def plot_cgsense_overview(out_path: Path, result: dict, waveform_path: Path, sch
     # under the reconstructions.
     ax_note = fig.add_subplot(gs[3, 0])
     ax_note.axis("off")
-    te_ms = float(result["te_s"]) * 1e3
-    tr_ms = float(result["tr_s"]) * 1e3
-    note = (
-        f"3) Results on the circular disk\n"
-        f"{protocol['matrix']}×{protocol['matrix']}, "
-        f"{protocol['n_coils']} coils, R = {protocol['acceleration']}\n"
-        f"flip {protocol['flip_deg']:.0f}°, "
-        f"played TR {tr_ms:.2f} ms\n"
-        f"echo {te_ms:.2f} ms, "
-        f"k-space SNR {protocol['kspace_snr']:.0f}\n"
-        f"CG iterations {cg['iterations']}, "
-        f"residual {cg['relative_residual']:.1e}\n"
-        f"Error maps use separate scales.\n"
-        f"NRMSE is |est| vs |object| inside the disk."
-    )
-    ax_note.text(0.0, 0.5, note, ha="left", va="center", fontsize=8, family="monospace")
+    if note is None:
+        te_ms = float(result["te_s"]) * 1e3
+        tr_ms = float(result["tr_s"]) * 1e3
+        note = (
+            f"3) Results on the circular disk\n"
+            f"{protocol['matrix']}×{protocol['matrix']}, "
+            f"{protocol['n_coils']} coils, R = {protocol['acceleration']}\n"
+            f"flip {protocol['flip_deg']:.0f}°, "
+            f"played TR {tr_ms:.2f} ms\n"
+            f"echo {te_ms:.2f} ms, "
+            f"k-space SNR {protocol['kspace_snr']:.0f}\n"
+            f"CG iterations {cg['iterations']}, "
+            f"residual {cg['relative_residual']:.1e}\n"
+            f"Error maps use separate scales.\n"
+            f"NRMSE is |est| vs |object| inside the disk."
+        )
+    ax_note.text(0.0, 0.5, note, ha="left", va="center", fontsize=note_fontsize, family="monospace")
 
     for i, (panel, key, title) in enumerate(errors):
         ax = fig.add_subplot(gs[3, i + 1])
@@ -167,46 +199,89 @@ def plot_cgsense_overview(out_path: Path, result: dict, waveform_path: Path, sch
         ax.set_yticks([])
         fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
-    fig.suptitle(
-        "Educational digital-phantom demo. Circular WM/GM/CSF disk, not a brain.\n"
-        "Cartesian CG-SENSE with known synthetic sensitivities (Pruessmann et al., MRM 2001). "
-        "Not a reproduction of that paper or of Maier et al., MRM 2021.\n"
-        "Not a clinical diagnostic tool. Not in-vivo or scanner validation. Not MRzero.",
-        fontsize=10,
-    )
+    if suptitle is None:
+        suptitle = (
+            "Educational digital-phantom demo. Circular WM/GM/CSF disk, not a brain.\n"
+            "Cartesian CG-SENSE with known synthetic sensitivities (Pruessmann et al., MRM 2001). "
+            "Not a reproduction of that paper or of Maier et al., MRM 2021.\n"
+            "Not a clinical diagnostic tool. Not in-vivo or scanner validation. Not MRzero."
+        )
+    if top is not None:
+        fig.subplots_adjust(top=top)
+    fig.suptitle(suptitle, fontsize=suptitle_fontsize)
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
 
 
-def write_cgsense_figure(out_path: Path, result: dict) -> None:
-    """Write the joint figure. The waveform shows the first four played TRs."""
+def _preview_axes(protocol: dict) -> tuple[int, int, float, float]:
+    """Readout (nx, fov_x) and phase encode (ny, fov_y). Square if only one FOV is set."""
+    if "matrix_nx" in protocol:
+        return (
+            int(protocol["matrix_ny"]),
+            int(protocol["matrix_nx"]),
+            float(protocol["fov_y_m"]),
+            float(protocol["fov_x_m"]),
+        )
+    n = int(protocol["matrix"])
+    fov = float(protocol["fov_m"])
+    return n, n, fov, fov
+
+
+def write_cgsense_figure(out_path: Path, result: dict, captions: dict | None = None) -> None:
+    """Write the joint figure. The waveform shows four played TRs, not four consecutive ones.
+
+    ``captions`` overrides the circular-disk wording. Keys that are omitted
+    keep the disk text. The disk demo calls this with ``captions=None``.
+    """
     out_path = Path(out_path)
+    captions = {} if captions is None else captions
     ky = np.asarray(result["ky_indices"])
     protocol = result["protocol"]
     # Edge, DC, an intermediate line, and the opposite edge. Consecutive early
     # lines are almost the same ky, so the blips would look identical.
     picks = [0, len(ky) // 2, len(ky) // 4, len(ky) - 1]
     shown = [int(ky[i]) for i in picks]
+    ny, nx, fov_y, fov_x = _preview_axes(protocol)
     preview = cartesian_spoiled_gre(
-        int(protocol["matrix"]),
-        float(protocol["fov_m"]),
+        nx,
+        fov_x,
         shown,
         tr=float(protocol["tr_s"]),
         flip_deg=float(protocol["flip_deg"]),
+        ny=ny,
+        fov_y=fov_y,
     )
     waveform = out_path.parent / "_cgsense_waveform.png"
     schematic = out_path.parent / "_cgsense_schematic.png"
-    try:
-        plot_cartesian_waveform(
-            preview,
-            waveform,
-            (
-                f"Cartesian spoiled GRE, ky rows {', '.join(str(k) for k in shown)} "
-                f"(pypulseq). The run plays all {ky.size} even rows. Not a scanner run."
-            ),
+    waveform_title = captions.get("waveform_title")
+    if waveform_title is None:
+        waveform_title = (
+            f"Cartesian spoiled GRE, ky rows {', '.join(str(k) for k in shown)} "
+            f"(pypulseq). The run plays all {ky.size} even rows. Not a scanner run."
         )
-        plot_cgsense_schematic(schematic)
-        plot_cgsense_overview(out_path, result, waveform, schematic)
+    try:
+        plot_cartesian_waveform(preview, waveform, waveform_title)
+        plot_cgsense_schematic(
+            schematic,
+            title=captions.get("schematic_title"),
+            texts=captions.get("schematic_texts"),
+            title_fontsize=int(captions.get("schematic_title_fontsize", 10)),
+        )
+        plot_cgsense_overview(
+            out_path,
+            result,
+            waveform,
+            schematic,
+            object_title=captions.get("object_title", "Object (Ernst-weighted disk)"),
+            suptitle=captions.get("suptitle"),
+            note=captions.get("note"),
+            figsize=tuple(captions.get("figsize", (14, 13.0))),
+            note_fontsize=float(captions.get("note_fontsize", 8)),
+            suptitle_fontsize=float(captions.get("suptitle_fontsize", 10)),
+            height_ratios=captions.get("height_ratios"),
+            width_ratios=captions.get("width_ratios"),
+            top=captions.get("top"),
+        )
     finally:
         waveform.unlink(missing_ok=True)
         schematic.unlink(missing_ok=True)

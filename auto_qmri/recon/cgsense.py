@@ -48,33 +48,44 @@ def ifft2c(kspace: np.ndarray) -> np.ndarray:
     return np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(kspace), norm="ortho"))
 
 
-def phase_encode_mask(n: int, acceleration: int) -> Tuple[np.ndarray, np.ndarray]:
+def phase_encode_mask(
+    n: int,
+    acceleration: int,
+    nx: int | None = None,
+) -> Tuple[np.ndarray, np.ndarray]:
     """Regular ky undersampling that keeps the DC row of the shifted grid.
 
     The mask is True on sampled rows. ``ky_indices`` are those row numbers.
+    ``nx`` defaults to ``n``. Rows are the phase-encode axis.
     """
     if acceleration < 1:
         raise ValueError("acceleration must be >= 1")
-    dc = n // 2
+    ny = int(n)
+    nx = ny if nx is None else int(nx)
+    dc = ny // 2
     offset = dc % int(acceleration)
-    keep = (np.arange(n) % int(acceleration)) == offset
-    mask = np.zeros((n, n), dtype=bool)
+    keep = (np.arange(ny) % int(acceleration)) == offset
+    mask = np.zeros((ny, nx), dtype=bool)
     mask[keep, :] = True
     return mask, np.flatnonzero(keep).astype(np.int64)
 
 
-def synthetic_coil_maps(n: int, n_coils: int = 4) -> np.ndarray:
+def synthetic_coil_maps(n: int, n_coils: int = 4, *, nx: int | None = None) -> np.ndarray:
     """Smooth complex sensitivities, peak-normalized per coil.
 
     Four coils sit on the left, right, top, and bottom of the field of view.
     Extra coils, if requested, reuse those centres. These maps are the known
     sensitivities passed to CG-SENSE. They are not estimated from k-space.
+    Coordinates are normalized by each axis length, so a square call matches
+    the circular-disk maps. ``nx`` defaults to ``n``.
     """
     if n_coils < 1:
         raise ValueError("n_coils must be >= 1")
-    yy, xx = np.mgrid[0:n, 0:n]
-    y = (yy - (n - 1) / 2.0) / n
-    x = (xx - (n - 1) / 2.0) / n
+    ny = int(n)
+    nx = ny if nx is None else int(nx)
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    y = (yy - (ny - 1) / 2.0) / ny
+    x = (xx - (nx - 1) / 2.0) / nx
     centres = ((0.0, -0.42), (0.0, 0.42), (-0.42, 0.0), (0.42, 0.0))
     maps = []
     for c in range(n_coils):
@@ -243,21 +254,41 @@ def nrmse_magnitude(estimate: np.ndarray, reference: np.ndarray, mask: np.ndarra
     return float(np.linalg.norm(error) / denom)
 
 
-def sequence_matches_grid(n: int, fov: float, ky_indices: np.ndarray, tr: float, flip_deg: float) -> Dict[str, object]:
-    """Build the Pulseq GRE and measure how far ADC samples sit from the FFT grid."""
-    seq = cartesian_spoiled_gre(n, fov, ky_indices, tr=tr, flip_deg=flip_deg)
+def sequence_matches_grid(
+    n: int,
+    fov: float,
+    ky_indices: np.ndarray,
+    tr: float,
+    flip_deg: float,
+    *,
+    ny: int | None = None,
+    fov_y: float | None = None,
+) -> Dict[str, object]:
+    """Build the Pulseq GRE and measure how far ADC samples sit from the FFT grid.
+
+    ``n`` and ``fov`` are the readout axis. ``ny`` and ``fov_y`` default to
+    those values (square grid).
+    """
+    nx = int(n)
+    ny = nx if ny is None else int(ny)
+    fov_x = float(fov)
+    fov_y = fov_x if fov_y is None else float(fov_y)
+    seq = cartesian_spoiled_gre(
+        nx, fov_x, ky_indices, tr=tr, flip_deg=flip_deg, ny=ny, fov_y=fov_y
+    )
     k = adc_kspace_cycles(seq)
-    if k.shape[1] != n * len(ky_indices):
-        raise RuntimeError(f"expected {n * len(ky_indices)} ADC samples, got {k.shape[1]}")
-    target_kx = np.fft.fftshift(np.fft.fftfreq(n)) * n / float(fov)
+    n_lines = len(ky_indices)
+    if k.shape[1] != nx * n_lines:
+        raise RuntimeError(f"expected {nx * n_lines} ADC samples, got {k.shape[1]}")
+    target_kx = np.fft.fftshift(np.fft.fftfreq(nx)) * nx / fov_x
     kx_err = 0.0
     ky_err = 0.0
     for line, ky_index in enumerate(ky_indices):
-        sl = k[:, line * n : (line + 1) * n]
+        sl = k[:, line * nx : (line + 1) * nx]
         kx_err = max(kx_err, float(np.max(np.abs(sl[0] - target_kx))))
-        target_ky = (float(ky_index) - n / 2.0) / float(fov)
+        target_ky = (float(ky_index) - ny / 2.0) / fov_y
         ky_err = max(ky_err, float(np.max(np.abs(sl[1] - target_ky))))
-    te = echo_time_s(seq, n)
+    te = echo_time_s(seq, nx)
     duration = float(seq.duration()[0])
     return {
         "kx_err_per_m": kx_err,
