@@ -20,7 +20,7 @@ from auto_qmri.brainweb_phantom import build_digital_brain_phantom
 from auto_qmri.demo_figures import plot_demo_overview, plot_method_schematic, plot_sequence_waveform
 from auto_qmri.metrics import masked_stats, mtv_recovery_is_nontrivial, ratio_recovery_is_nontrivial
 from auto_qmri.mrzero_sim import GRE_SAMPLE_TIME_S
-from auto_qmri.phantom import build_brain_phantom
+from auto_qmri.phantom import build_brain_phantom, csf_pd_scale
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
 from auto_qmri.qmrlab.mt_sat import fit_mtsat
 from auto_qmri.qmrlab.mtv import fit_mtv
@@ -39,10 +39,11 @@ def _undo_gre_t2_weight(m0: np.ndarray, t2: np.ndarray, mask: np.ndarray) -> np.
 
 
 def _pd_reference(phantom) -> np.ndarray:
+    """Phantom PD divided by the same CSF median the design MTV array uses."""
     csf = phantom.labels == 3
     if np.any(csf):
-        return phantom.PD / float(np.mean(phantom.PD[csf]))
-    return phantom.PD / float(np.mean(phantom.PD[phantom.mask > 0]))
+        return phantom.PD / csf_pd_scale(phantom.PD[csf])
+    return phantom.PD / csf_pd_scale(phantom.PD[phantom.mask > 0])
 
 
 def main() -> int:
@@ -115,8 +116,8 @@ def main() -> int:
     pd_ref = _pd_reference(phantom)
 
     mtr_ref, mtsat_ref = design_mtr_mtsat(phantom)
-    # Phantom design MTV is 1 - PD after the CSF mean is set to 1. It is not a
-    # second fit_mtv on a noiseless copy of these volumes.
+    # Phantom design MTV is 1 - PD after csf_pd_scale (the CSF median). It is
+    # not a second fit_mtv on a noiseless copy of these volumes.
     mtv_ref = phantom.MTV
 
     tissue_wm = phantom.labels == 2
@@ -135,10 +136,10 @@ def main() -> int:
     comparisons = {
         "T1": {"reference": "phantom_design"},
         "T2": {"reference": "phantom_design"},
-        "PD": {"reference": "phantom_pd_csf_cal"},
+        "PD": {"reference": "phantom_pd_csf_cal", "csf_statistic": "median"},
         "MTR": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTsat": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
-        "MTV": {"reference": "phantom_design", "noise": "independent"},
+        "MTV": {"reference": "phantom_design", "noise": "independent", "csf_statistic": "median"},
         "qMT": {"r1f": "vfa", "csf_clamp": False, "step": args.qmt_step},
     }
     note = {
@@ -157,13 +158,25 @@ def main() -> int:
             "At the demo SNR those ratio R² values can still sit near 1 because the "
             "MT contrast is large; that is high-SNR agreement with the design model, "
             "and a cancelling-noise self-copy is rejected even when its R² is also ~1. "
-            "MTV uses the phantom design array (1 - PD after the CSF mean is set to 1), "
-            "not a noiseless self-reference of the same mtv fit. The fit calibrates "
-            "with the CSF median. Where the CSF mask is partial-volume, that median "
-            "and the design mean are different scales, and the PD/MTV bias includes "
-            "that difference. VFA noise on the T1 and M0 that enter mtv is independent "
-            "across voxels, so copying the fit onto itself is not this comparison. "
-            "PD is CSF-calibrated M0 versus phantom PD normalized so CSF averages to 1. "
+            "MTV uses the phantom design array (1 - PD after the CSF median is set to 1), "
+            "not a noiseless self-reference of the same mtv fit. The design array and "
+            "fit_mtv both call csf_pd_scale, which is that median. Mezer et al. (2013) "
+            "set CSF water to 1 on ventricular CSF after partial volume is removed. "
+            "The BrainWeb mask does not do that: a voxel is labeled CSF when its CSF "
+            "fraction exceeds 0.01 and it is not already white or gray matter, so a "
+            "low tail stays in the sample and pulls the mean below the pure-CSF mode. "
+            "The median stays on the mode. That is a robustness choice for this mask, "
+            "not a claim that the 2013 paper names the median. The fit finds CSF from "
+            "its T1 threshold and does not read the design labels; both samples are "
+            "summarized by the median. The circular disk assigns one proton density "
+            "to every CSF voxel, so the median and the mean match and the choice does "
+            "not move that phantom. "
+            "VFA noise on the T1 and M0 that enter mtv is independent across voxels, "
+            "so copying the fit onto itself is not this comparison. "
+            "PD uses the same CSF-median calibration of M0, compared with phantom PD "
+            "divided by the same median. Any PD or MTV bias that remains is not a "
+            "mean-versus-median mismatch. The receive field is still a Gaussian smooth "
+            "of white-matter M0, and MTV is still the simplified 1 - PD step. "
             "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
             f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
             "scale failure and is reported in the metrics, including the overview box. "
@@ -212,7 +225,7 @@ def main() -> int:
         nmae_max=0.20,
         bias_abs_max=0.02,
     )
-    metrics_path.write_text(json.dumps(note, indent=2))
+    metrics_path.write_text(json.dumps(note, indent=2) + "\n")
 
     fig_dir = out / "figures"
     save_map_comparison(

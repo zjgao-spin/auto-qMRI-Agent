@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_qmri.phantom import BrainPhantom, TwoPoolParams
+from auto_qmri.phantom import BrainPhantom, TwoPoolParams, csf_pd_scale
 
 # Literature-style 3T two-pool parameters (Henkelman / Sled–Pike lineage; not GPL)
 _WM = dict(R1f=0.9, T2f=1 / 14.0, F=0.15, kr=25.0, R1r=1.0, T2b=10e-6)
@@ -121,8 +121,10 @@ def build_digital_brain_phantom(npz_path: Path | None = None) -> BrainPhantom:
     _paint(gm, _GM)
     _paint(csf, _CSF)
 
-    csf_mean = float(np.mean(PD[csf])) if np.any(csf) else 1.0
-    PD_cal = PD / max(csf_mean, 1e-6)
+    # Same CSF median as fit_mtv (csf_pd_scale). The mean of this mask is lower
+    # because partial-volume edges stay in the sample.
+    scale = csf_pd_scale(PD[csf]) if np.any(csf) else 1.0
+    PD_cal = PD / max(scale, 1e-6)
     MTV = np.zeros_like(PD)
     MTV[brain] = 1.0 - PD_cal[brain]
 

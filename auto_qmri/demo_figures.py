@@ -79,6 +79,17 @@ def plot_method_schematic(out_path: Path, vfa_t2_backend: str = "analytic_spgr_a
     plt.close(fig)
 
 
+def format_r2(r2: float) -> str:
+    """Print R² so a high-SNR value is not rounded to a perfect 1.000.
+
+    Three decimal places turn 0.999559 into 1.000. Four places print 0.9996.
+    Non-finite values stay ``nan``. The JSON metric is not rounded.
+    """
+    if isinstance(r2, (int, float, np.floating)) and np.isfinite(r2):
+        return f"{float(r2):.4f}"
+    return "nan"
+
+
 def plot_demo_overview(
     out_path: Path,
     waveform_path: Path,
@@ -116,7 +127,7 @@ def plot_demo_overview(
         s = stats[key]
         nmae = s.get("nmae", float("nan"))
         r2 = s.get("r2", float("nan"))
-        line = f"{key}: NMAE={nmae:.3f}  R²={r2:.3f}"
+        line = f"{key}: NMAE={nmae:.3f}  R²={format_r2(r2)}"
         if key == "PD" and isinstance(r2, (int, float)) and r2 < 0:
             line += "  CSF-cal SCALE FAILURE"
         lines.append(line)
