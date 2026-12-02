@@ -87,9 +87,21 @@ def test_noiseless_cg_inverts_the_r2_encoding_and_the_trajectory_matches():
 def test_demo_run_matches_the_committed_record(demo_run):
     fresh = metrics_document(demo_run)
     committed = json.loads(METRICS.read_text())
-    assert fresh["magnitude_sha256"] == committed["magnitude_sha256"]
+    # The object is analytic and its bytes match on every NumPy CPU kernel
+    # checked. Reconstructed magnitude bytes follow the kernel: x86-64-v3 and
+    # x86-64-v4 disagree in the last bits, which changes SHA-256. The committed
+    # hashes remain the v4 record. Scalar errors are the cross-runner lock.
+    # The kernel gap on the residual is about 1e-23; 1e-18 still sits far
+    # below the 1e-8 CG tolerance.
+    assert fresh["magnitude_sha256"]["object"] == committed["magnitude_sha256"]["object"]
     for key, value in fresh["nrmse_magnitude_inside_disk"].items():
         assert abs(value - committed["nrmse_magnitude_inside_disk"][key]) < 1e-12
+    assert fresh["noise"]["sigma"] == committed["noise"]["sigma"]
+    for key, value in committed["cg"].items():
+        if key == "relative_residual":
+            assert abs(fresh["cg"][key] - value) < 1e-18
+        else:
+            assert fresh["cg"][key] == value
     assert committed["protocol"]["acceleration"] == 2
     assert committed["protocol"]["seed"] == DEMO_SEED
     assert committed["cg"]["hit_tolerance"] is True
