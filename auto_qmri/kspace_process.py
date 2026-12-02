@@ -5,10 +5,13 @@ processed hero grid (1.0 mm). That grid is not the native 0.5 mm volume.
 This is a digital phantom. It is not in-vivo, not a patient, and not a
 clinical diagnostic tool.
 
-One ``VoxelGridPhantom`` of point isochromats is simulated with
-``compute_graph`` and ``execute_graph``. Each animation frame keeps the
-first acquired lines in that order, zero-fills the rest, and reconstructs
-with ``ifftshift(ifft2(fftshift(K)))``. There is no roll. The waveform is
+Point isochromats are one per BrainWeb WM, GM, or CSF channel above 0.01.
+``TissueDict.build`` concatenates them, so a mixed voxel is the sum of
+those compartments, and ``compute_graph`` plus ``execute_graph`` simulate
+that list. A voxel with only one such channel keeps that class's single
+T1 and T2. Each animation frame keeps the first acquired lines in that
+order, zero-fills the rest, and reconstructs with
+``ifftshift(ifft2(fftshift(K)))``. There is no roll. The waveform is
 ``waveforms_and_times`` of the same ``.seq`` that was imported.
 
 Gz is not played. The RF block is one instantaneous rotation in MRzero.
@@ -30,10 +33,17 @@ import MRzeroCore as mr0
 import numpy as np
 import pypulseq as pp
 import torch
+from MRzeroCore.phantom.tissue_dict import TissueDict
 from MRzeroCore.phantom.voxel_grid_phantom import center_affine
 
+from auto_qmri.brainweb_phantom import (
+    load_brainweb_slice,
+    partial_volume_compartments,
+    partial_volume_summary,
+)
 from auto_qmri.recon.brainweb_cgsense import (
     NATIVE_VOXEL_MM,
+    hero_npz_path,
     processed_brainweb_phantom,
 )
 
@@ -132,17 +142,22 @@ def spoiler_duration(area: float, system: pp.Opts, minimum_s: float = SPOIL_MIN_
     return float(steps * raster)
 
 
-def spoiled_gre_ernst_echo(pd: float, t1: float, t2: float, flip_deg: float, tr: float, te: float) -> float:
+def spoiled_gre_ernst_echo(pd: float, t1: float, t2: float, flip_deg: float, tr: float, te: float):
     """Analytic spoiled-GRE echo, assuming perfect spoiling.
 
     ``PD * sin(alpha) * (1-E1) / (1-E1*cos(alpha)) * exp(-TE/T2)`` with
-    ``E1 = exp(-TR/T1)``. This is a comparison for the phase-graph echo.
-    The simulation does not replace its signal with this expression.
+    ``E1 = exp(-TR/T1)``. ``pd`` may be an array. This is a comparison for
+    the phase-graph echo. The simulation does not replace its signal with
+    this expression.
     """
+    pd_arr = np.asarray(pd, dtype=np.float64)
     alpha = float(np.deg2rad(float(flip_deg)))
-    e1 = float(np.exp(-float(tr) / float(t1)))
+    e1 = np.exp(-float(tr) / np.asarray(t1, dtype=np.float64))
     mz = (1.0 - e1) / (1.0 - e1 * np.cos(alpha))
-    return float(pd) * float(np.sin(alpha)) * mz * float(np.exp(-float(te) / float(t2)))
+    echo = pd_arr * float(np.sin(alpha)) * mz * np.exp(-float(te) / np.asarray(t2, dtype=np.float64))
+    if np.asarray(pd).shape == ():
+        return float(echo)
+    return echo
 
 
 def readout_flat_time(nx: int, target_s: float = READOUT_FLAT_TARGET_S) -> float:
@@ -399,41 +414,33 @@ def _tissue_probes(t1: np.ndarray, t2: np.ndarray, labels: np.ndarray) -> dict:
     return probes
 
 
-def simulate_lines(
-    seq_path: Path,
+def _voxel_grid(
     pd_yx: np.ndarray,
     t1_yx: np.ndarray,
     t2_yx: np.ndarray,
     *,
     voxel_m_y: float,
     voxel_m_x: float,
-    seed: int,
-):
-    """Import ``seq_path`` and build the point-isochromat ``SimData``.
+) -> mr0.VoxelGridPhantom:
+    """Anterior-up maps in, x-fast ``VoxelGridPhantom`` out. B0 is 0.
 
-    ``pd_yx`` is anterior-up, shape (ny, nx). Axis 0 of the voxel grid is x
-    (columns) and axis 1 is y (rows), so the array is transposed into
-    ``VoxelGridPhantom``. Voxels with PD at or below the threshold are left
-    out of the isochromat list. B0 is 0. T2' is 10 s. Diffusion is set to 0
-    before ``build``; MRzero clamps D to 1e-6 in its own units.
-
-    Returns ``(data, mrseq, phantom)``. The phase graph is executed separately
-    so the caller can pass the tissue probes from the label map.
+    Axis 0 of the grid is x (columns) and axis 1 is y (rows), so the arrays
+    are transposed. Diffusion is 0. MRzero clamps D to 1e-6 in its own units
+    inside ``build``. T2' is 10 s. Voxels at or below the PD threshold are
+    dropped by ``build``, not here.
     """
     pd_yx = np.asarray(pd_yx, dtype=np.float32)
     t1_yx = np.asarray(t1_yx, dtype=np.float32)
     t2_yx = np.asarray(t2_yx, dtype=np.float32)
     ny, nx = pd_yx.shape
     keep = pd_yx > DEMO_PD_THRESHOLD
-    if not np.any(keep):
-        raise RuntimeError("no voxel is above the PD threshold")
-    if np.any(t1_yx[keep] <= 0) or np.any(t2_yx[keep] <= 0):
+    if np.any(keep) and (np.any(t1_yx[keep] <= 0) or np.any(t2_yx[keep] <= 0)):
         raise RuntimeError("a simulated voxel has T1 or T2 <= 0")
-    np.random.seed(int(seed))
-    torch.manual_seed(int(seed))
     pd_xyz = torch.from_numpy(np.ascontiguousarray(pd_yx.T)[:, :, None])
-    t1_xyz = torch.from_numpy(np.ascontiguousarray(np.where(keep, t1_yx, 1.0).T)[:, :, None])
-    t2_xyz = torch.from_numpy(np.ascontiguousarray(np.where(keep, t2_yx, 0.1).T)[:, :, None])
+    t1_filled = np.where(keep, t1_yx, np.float32(1.0))
+    t2_filled = np.where(keep, t2_yx, np.float32(0.1))
+    t1_xyz = torch.from_numpy(np.ascontiguousarray(t1_filled.T)[:, :, None])
+    t2_xyz = torch.from_numpy(np.ascontiguousarray(t2_filled.T)[:, :, None])
     affine = torch.tensor(
         [
             [voxel_m_x * 1000.0, 0.0, 0.0, 0.0],
@@ -443,7 +450,7 @@ def simulate_lines(
         dtype=torch.float32,
     )
     affine = center_affine(affine, (nx, ny, 1))
-    phantom = mr0.VoxelGridPhantom(
+    return mr0.VoxelGridPhantom(
         pd_xyz,
         t1_xyz,
         t2_xyz,
@@ -454,8 +461,10 @@ def simulate_lines(
         torch.ones(1, nx, ny, 1),
         affine,
     )
-    data = phantom.build(voxel_shape="point", PD_threshold=DEMO_PD_THRESHOLD)
-    mrseq = mr0.Sequence.import_file(
+
+
+def _import_sequence(seq_path: Path):
+    return mr0.Sequence.import_file(
         str(seq_path),
         exact_trajectories=True,
         backend="pulseq_rs",
@@ -463,6 +472,61 @@ def simulate_lines(
         samples_slicesel=1,
         samples_onres=1,
     )
+
+
+def simulate_lines(
+    seq_path: Path,
+    pd_yx: np.ndarray,
+    t1_yx: np.ndarray,
+    t2_yx: np.ndarray,
+    *,
+    voxel_m_y: float,
+    voxel_m_x: float,
+    seed: int,
+    compartments: list[dict] | None = None,
+):
+    """Import ``seq_path`` and build the point-isochromat ``SimData``.
+
+    ``pd_yx`` is anterior-up, shape (ny, nx). Without ``compartments`` there
+    is one isochromat per voxel above the PD threshold. With ``compartments``,
+    each entry is one tissue map and ``TissueDict.build`` concatenates them.
+    Isochromats from different maps that share a voxel index sit on the same
+    center, and the phase graph sums their signals.
+
+    B0 is 0. T2' is 10 s. Diffusion is set to 0 before ``build``.
+
+    Returns ``(data, mrseq, phantom)``. ``phantom`` is ``None`` when several
+    tissue maps were concatenated. The phase graph is executed separately
+    so the caller can pass the tissue probes from the label map.
+    """
+    np.random.seed(int(seed))
+    torch.manual_seed(int(seed))
+    if compartments is None:
+        pd_yx = np.asarray(pd_yx, dtype=np.float32)
+        if not np.any(pd_yx > DEMO_PD_THRESHOLD):
+            raise RuntimeError("no voxel is above the PD threshold")
+        phantom = _voxel_grid(
+            pd_yx, t1_yx, t2_yx, voxel_m_y=voxel_m_y, voxel_m_x=voxel_m_x
+        )
+        data = phantom.build(voxel_shape="point", PD_threshold=DEMO_PD_THRESHOLD)
+    else:
+        tissues = TissueDict()
+        for item in compartments:
+            pd_map = np.asarray(item["pd"], dtype=np.float32)
+            if pd_map.shape != np.asarray(pd_yx).shape:
+                raise RuntimeError(
+                    f"compartment {item['name']} has shape {pd_map.shape}, expected {np.asarray(pd_yx).shape}"
+                )
+            t1_map = np.full(pd_map.shape, np.float32(item["t1"]), dtype=np.float32)
+            t2_map = np.full(pd_map.shape, np.float32(item["t2"]), dtype=np.float32)
+            tissues[str(item["name"])] = _voxel_grid(
+                pd_map, t1_map, t2_map, voxel_m_y=voxel_m_y, voxel_m_x=voxel_m_x
+            )
+        if not any(np.any(np.asarray(item["pd"]) > DEMO_PD_THRESHOLD) for item in compartments):
+            raise RuntimeError("no compartment is above the PD threshold")
+        phantom = None
+        data = tissues.build(PD_threshold=DEMO_PD_THRESHOLD, voxel_shape="point")
+    mrseq = _import_sequence(seq_path)
     return data, mrseq, phantom
 
 
@@ -511,6 +575,20 @@ def stride_brainweb(factor: int) -> dict:
     t2 = np.ascontiguousarray(phantom.T2[sl])
     labels = np.ascontiguousarray(phantom.labels[sl])
     mask = np.ascontiguousarray(phantom.mask[sl])
+    arrays, _meta = load_brainweb_slice(hero_npz_path())
+    stored_ny, stored_nx = processing["stored_shape_anterior_up"]
+    if arrays["pd_wm"].shape != (stored_ny, stored_nx):
+        raise RuntimeError(
+            f"BrainWeb channels are {arrays['pd_wm'].shape}, expected the stored "
+            f"{stored_ny}×{stored_nx} anterior-up slice"
+        )
+    crop = (slice(0, ny), slice(0, nx))
+    compartments = partial_volume_compartments(
+        np.ascontiguousarray(arrays["pd_wm"][crop][sl]),
+        np.ascontiguousarray(arrays["pd_gm"][crop][sl]),
+        np.ascontiguousarray(arrays["pd_csf"][crop][sl]),
+    )
+    summary = partial_volume_summary(compartments)
     out_ny, out_nx = pd.shape
     voxel_mm = float(processing["voxel_mm"]) * factor
     row_last = 0 if out_ny == 0 else (out_ny - 1) * factor
@@ -565,6 +643,7 @@ def stride_brainweb(factor: int) -> dict:
             f"{processing['stored_shape_anterior_up'][1]} stored slice. "
             "The qMRI hero figures stay on that stored slice."
         ),
+        "partial_volume": summary,
     }
     return {
         "pd": pd,
@@ -572,6 +651,7 @@ def stride_brainweb(factor: int) -> dict:
         "t2": t2,
         "labels": labels,
         "mask": mask,
+        "compartments": compartments,
         "processing": info,
     }
 
@@ -590,6 +670,26 @@ def _signal_to_lines(signal: np.ndarray, n_dummy: int, n_lines: int, nx: int) ->
     return np.ascontiguousarray(lines[int(n_dummy) :].astype(np.complex64))
 
 
+def ernst_of_compartments(
+    compartments: list[dict],
+    shape: tuple[int, int],
+    flip_deg: float,
+    tr: float,
+    te: float,
+) -> np.ndarray:
+    """Sum of analytic spoiled-GRE echoes, one term per tissue isochromat."""
+    image = np.zeros(shape, dtype=np.float64)
+    for item in compartments:
+        pd = np.asarray(item["pd"], dtype=np.float64)
+        selected = pd > DEMO_PD_THRESHOLD
+        if not np.any(selected):
+            continue
+        image[selected] += spoiled_gre_ernst_echo(
+            pd[selected], float(item["t1"]), float(item["t2"]), flip_deg, tr, te
+        )
+    return image
+
+
 def run_encoded_gre(
     pd_yx: np.ndarray,
     t1_yx: np.ndarray,
@@ -603,6 +703,7 @@ def run_encoded_gre(
     seed: int = DEMO_SEED,
     flip_deg: float = DEMO_FLIP_DEG,
     tr: float = DEMO_TR_S,
+    compartments: list[dict] | None = None,
 ) -> dict:
     """Write the centric GRE, simulate it, and reconstruct every prefix of lines."""
     ny, nx = pd_yx.shape
@@ -634,8 +735,28 @@ def run_encoded_gre(
     if grid["kz_max_abs_per_m"] > 1e-6:
         raise RuntimeError(f"Gz was played during the ADC (kz {grid['kz_max_abs_per_m']})")
     probes = _tissue_probes(t1_yx, t2_yx, labels_yx)
+    if compartments is not None:
+        # Every isochromat of a class carries that class's one T1 and T2.
+        # The prepass has to include each of those, including a class that
+        # loses the winner-take-all label on every voxel it still occupies.
+        for item in compartments:
+            if not np.any(np.asarray(item["pd"]) > DEMO_PD_THRESHOLD):
+                continue
+            probes[str(item["name"])] = {
+                "T1": float(item["t1"]),
+                "T2": float(item["t2"]),
+                "T2dash": DEMO_T2DASH_S,
+                "D": 0.0,
+            }
     data, mrseq, _phantom = simulate_lines(
-        seq_path, pd_yx, t1_yx, t2_yx, voxel_m_y=voxel_m_y, voxel_m_x=voxel_m_x, seed=seed
+        seq_path,
+        pd_yx,
+        t1_yx,
+        t2_yx,
+        voxel_m_y=voxel_m_y,
+        voxel_m_x=voxel_m_x,
+        seed=seed,
+        compartments=compartments,
     )
     # The probe set has to be the labels of this same array. ``simulate_lines``
     # builds the phantom; probes are computed here from those labels.
@@ -789,7 +910,10 @@ def isocenter_steady_probe(
             "placement": (
                 "One point isochromat at voxel index (ny/2, nx/2), which the "
                 "centered affine puts at the isocenter. Every TR is ky = 0. "
-                "PD, T1, and T2 are the medians of that label on the simulated grid."
+                "PD, T1, and T2 are the medians of that winner-take-all label on "
+                "the painted grid. The imaging object is the partial-volume "
+                "isochromat list, not this one voxel. The probe checks that these "
+                "three relaxations stay still across the imaging train."
             ),
         }
     if set(tissues) != {"GM", "WM", "CSF"}:
@@ -808,29 +932,46 @@ def isocenter_steady_probe(
     }
 
 
-def ernst_comparison(pd_yx, t1_yx, t2_yx, labels_yx, image, flip_deg, tr, te) -> dict:
-    """Voxelwise analytic spoiled GRE versus the simulated magnitude."""
-    pd_yx = np.asarray(pd_yx, dtype=np.float64)
-    t1_yx = np.asarray(t1_yx, dtype=np.float64)
-    t2_yx = np.asarray(t2_yx, dtype=np.float64)
+def ernst_comparison(pd_yx, t1_yx, t2_yx, labels_yx, image, flip_deg, tr, te, reference=None) -> dict:
+    """Analytic spoiled GRE versus the simulated magnitude.
+
+    ``reference``, when given, is the compartment sum already evaluated at
+    this flip, TR, and TE. Otherwise the map is one Ernst factor per voxel
+    from that voxel's painted T1, T2, and PD.
+    """
     labels = np.asarray(labels_yx)
     brain = labels > 0
-    t1_safe = np.where(brain, np.maximum(t1_yx, 1e-6), 1.0)
-    t2_safe = np.where(brain, np.maximum(t2_yx, 1e-6), 1.0)
-    alpha = float(np.deg2rad(float(flip_deg)))
-    e1 = np.exp(-float(tr) / t1_safe)
-    mz = (1.0 - e1) / (1.0 - e1 * np.cos(alpha))
-    ernst = pd_yx * np.sin(alpha) * mz * np.exp(-float(te) / t2_safe)
-    ernst = np.where(brain, ernst, 0.0)
-    magnitude = np.abs(image)
-    denom = float(np.linalg.norm(ernst[brain]))
-    nrmse = float(np.linalg.norm(magnitude[brain] - ernst[brain]) / denom)
-    return {
-        "expression": (
+    if reference is None:
+        pd_yx = np.asarray(pd_yx, dtype=np.float64)
+        t1_yx = np.asarray(t1_yx, dtype=np.float64)
+        t2_yx = np.asarray(t2_yx, dtype=np.float64)
+        t1_safe = np.where(brain, np.maximum(t1_yx, 1e-6), 1.0)
+        t2_safe = np.where(brain, np.maximum(t2_yx, 1e-6), 1.0)
+        alpha = float(np.deg2rad(float(flip_deg)))
+        e1 = np.exp(-float(tr) / t1_safe)
+        mz = (1.0 - e1) / (1.0 - e1 * np.cos(alpha))
+        ernst = pd_yx * np.sin(alpha) * mz * np.exp(-float(te) / t2_safe)
+        ernst = np.where(brain, ernst, 0.0)
+        expression = (
             "PD * sin(alpha) * (1-E1)/(1-E1*cos(alpha)) * exp(-TE/T2), "
             "E1 = exp(-played_TR/T1). Perfect spoiling is assumed. "
             "Background and unlabeled voxels are 0."
-        ),
+        )
+    else:
+        ernst = np.asarray(reference, dtype=np.float64)
+        expression = (
+            "Sum over WM, GM, and CSF compartments of "
+            "PD_c * sin(alpha) * (1-E1_c)/(1-E1_c*cos(alpha)) * exp(-TE/T2_c), "
+            "E1_c = exp(-played_TR/T1_c). Perfect spoiling is assumed. "
+            "A channel at or below 0.01 does not contribute. "
+            "This is not a winner-take-all T1."
+        )
+    magnitude = np.abs(image)
+    mask = brain if np.any(ernst[brain]) else ernst > 0
+    denom = float(np.linalg.norm(ernst[mask]))
+    nrmse = float(np.linalg.norm(magnitude[mask] - ernst[mask]) / denom)
+    return {
+        "expression": expression,
         "nrmse_inside_brain_mask": nrmse,
         "tissue_mean_ernst": tissue_means(ernst, labels),
         "note": (
@@ -856,6 +997,7 @@ def run_brainweb_kspace_process(
     unlabeled = (grid["labels"] == 0) & (pd > DEMO_PD_THRESHOLD)
     n_unlabeled = int(np.count_nonzero(unlabeled))
     pd[grid["labels"] == 0] = 0.0
+    compartments = grid["compartments"]
     result = run_encoded_gre(
         pd,
         grid["t1"],
@@ -866,15 +1008,17 @@ def run_brainweb_kspace_process(
         seq_path=seq_path,
         n_dummy=n_dummy,
         seed=seed,
+        compartments=compartments,
     )
     result["processing"] = grid["processing"]
     result["processing"]["unlabeled_pd_voxels_not_simulated"] = n_unlabeled
     result["processing"]["unlabeled_pd_note"] = (
         f"{n_unlabeled} voxel(s) on this grid have proton density above "
-        f"{DEMO_PD_THRESHOLD:g} and no GM/WM/CSF label. The loader paints T1 "
-        "only when a tissue fraction exceeds 0.01. Those voxels are not "
-        "isochromats and are not given an invented T1."
+        f"{DEMO_PD_THRESHOLD:g} and no GM/WM/CSF label. A channel at or below "
+        "0.01 is not an isochromat. Those voxels are not given an invented T1. "
+        "The qMRI hero still paints one T1 per winning label; this path does not."
     )
+    result["compartments"] = compartments
     result["mask"] = grid["mask"]
     result["pd"] = pd
     probe_path = Path(seq_path).with_name(Path(seq_path).stem + "_probe.seq")
@@ -908,6 +1052,14 @@ def run_brainweb_kspace_process(
         if item["prepass_warnings"]:
             raise RuntimeError(f"isocenter probe prepass warnings: {item['prepass_warnings']}")
     result["steady_probe"] = probe
+    reference = ernst_of_compartments(
+        compartments,
+        pd.shape,
+        result["flip_deg"],
+        result["played_tr_s"],
+        result["grid"]["te_s"],
+    )
+    result["ernst_reference"] = reference
     result["ernst_comparison"] = ernst_comparison(
         pd,
         grid["t1"],
@@ -917,6 +1069,7 @@ def run_brainweb_kspace_process(
         result["flip_deg"],
         result["played_tr_s"],
         result["grid"]["te_s"],
+        reference=reference,
     )
     if probe["worst_echo_ptp_over_mean"] < 0.01 and probe["worst_phase_ptp_deg"] < 1.0:
         result["steady_clause"] = (
@@ -940,12 +1093,38 @@ def magnitude_sha256(image: np.ndarray) -> str:
     return hashlib.sha256(magnitude.tobytes()).hexdigest()
 
 
+def _label_values(magnitude: np.ndarray, labels: np.ndarray, value: int) -> np.ndarray:
+    selected = np.asarray(labels) == value
+    if not np.any(selected):
+        return np.asarray([], dtype=np.float64)
+    return np.asarray(magnitude, dtype=np.float64)[selected]
+
+
 def tissue_means(magnitude: np.ndarray, labels: np.ndarray) -> dict[str, float]:
     means = {}
     for name, value in (("background", 0), ("GM", 1), ("WM", 2), ("CSF", 3)):
-        selected = labels == value
-        means[name] = float(np.mean(magnitude[selected])) if np.any(selected) else float("nan")
+        values = _label_values(magnitude, labels, value)
+        means[name] = float(np.mean(values)) if values.size else float("nan")
     return means
+
+
+def tissue_spread(magnitude: np.ndarray, labels: np.ndarray) -> dict[str, dict[str, float]]:
+    """Spread inside the winner-take-all label. The signal is the compartment sum."""
+    spread = {}
+    for name, value in (("background", 0), ("GM", 1), ("WM", 2), ("CSF", 3)):
+        values = _label_values(magnitude, labels, value)
+        if values.size == 0:
+            spread[name] = {"std": float("nan"), "cv": float("nan"), "p05": float("nan"), "p95": float("nan")}
+            continue
+        mean = float(np.mean(values))
+        std = float(np.std(values))
+        spread[name] = {
+            "std": std,
+            "cv": float(std / mean) if mean else float("nan"),
+            "p05": float(np.percentile(values, 5)),
+            "p95": float(np.percentile(values, 95)),
+        }
+    return spread
 
 
 def waveform_window(result: dict) -> tuple[float, float, list[str]]:
@@ -1081,7 +1260,10 @@ def honesty_note(result: dict) -> str:
         f"Educational digital-phantom demo. BrainWeb subject 04, mid-axial z=182, "
         f"{grid}. Not in-vivo, not a patient, not a clinical diagnostic tool. "
         f"One MRzero-Core phase-graph simulation of point isochromats "
-        f"(compute_graph + execute_graph). Single contrast. Not MT, MTR, MTsat, or qMT, "
+        f"(compute_graph + execute_graph). One isochromat per WM, GM, or CSF channel "
+        f"above 0.01; a mixed voxel is their sum. A single-channel voxel keeps that "
+        f"class's one T1 and T2. No within-class map was added. "
+        f"Single contrast. Not MT, MTR, MTsat, or qMT, "
         f"and not a quantitative fit. Gz is not played. The RF is one instantaneous "
         f"rotation; there is no slice selection. "
         f"{result['n_dummy']} dummy TRs (ky = 0) are simulated and are not in the animation. "
@@ -1251,11 +1433,13 @@ def metrics_document(result: dict, captions: dict[str, str]) -> dict:
             "The circular WM/GM/CSF disk is not this object, and that disk is not a brain."
         ),
         "claim": (
-            "One MRzero-Core spatial simulation (VoxelGridPhantom point isochromats, "
+            "One MRzero-Core spatial simulation (point isochromats, TissueDict.build, "
             "compute_graph + execute_graph) of the centric Cartesian spoiled GRE whose "
-            ".seq was written for this run. Partial images are the Cartesian IFFT of the "
-            "first acquired lines. Not a reproduction of a paper. Not MT, MTR, MTsat, or qMT. "
-            "Not a quantitative fit."
+            ".seq was written for this run. One isochromat per BrainWeb WM, GM, or CSF "
+            "channel above 0.01. A voxel with several channels is the sum of those "
+            "isochromats. Partial images are the Cartesian IFFT of the first acquired lines. "
+            "Not a reproduction of a paper. Not MT, MTR, MTsat, or qMT. Not a quantitative fit. "
+            "Not a within-class T1 or T2 map."
         ),
         "not_done": [
             "slice selection",
@@ -1263,6 +1447,8 @@ def metrics_document(result: dict, captions: dict[str, str]) -> dict:
             "multiple contrasts or a VFA/T2/MT fit",
             "in-vivo or scanner data",
             "radial, spiral, NUFFT, or CG-SENSE",
+            "a within-class T1 or T2 map",
+            "fat, skull, scalp, or vessels",
         ],
         "mrzero": {
             "package": "MRzeroCore",
@@ -1374,6 +1560,13 @@ def metrics_document(result: dict, captions: dict[str, str]) -> dict:
         },
         "ernst_comparison": result["ernst_comparison"],
         "tissue_mean_magnitude": means,
+        "tissue_magnitude_spread": tissue_spread(magnitude, result["labels"]),
+        "tissue_magnitude_spread_note": (
+            "Means, standard deviations, and percentiles use the winner-take-all "
+            "GM/WM/CSF label. The magnitude is the partial-volume sum, so a label "
+            "is not one intensity where that voxel also holds another channel above 0.01. "
+            "A voxel with only one such channel still has that class's single T1 and T2."
+        ),
         "magnitude_sha256": magnitude_sha256(result["image"]),
         "kspace_magnitude_sha256": magnitude_sha256(result["kspace"]),
         "captions": captions,

@@ -82,6 +82,120 @@ def load_brainweb_slice(npz_path: Path | None = None) -> tuple[dict[str, np.ndar
     return arrays, meta
 
 
+# Second factor in ``build_digital_brain_phantom``'s proton-density sum.
+# The npz channel is already membership times the MRzero 3T density
+# (WM 0.7, GM 0.8, CSF 1; see ``scripts/export_brain_slice.py``).
+_PD_SCALE = {"WM": 0.85, "GM": 0.80, "CSF": 1.0}
+_RELAX = {"WM": _WM, "GM": _GM, "CSF": _CSF}
+# Same cutoff ``build_digital_brain_phantom`` uses before it paints a label.
+FRACTION_THRESHOLD = 0.01
+
+
+def partial_volume_compartments(
+    pd_wm: np.ndarray,
+    pd_gm: np.ndarray,
+    pd_csf: np.ndarray,
+    *,
+    threshold: float = FRACTION_THRESHOLD,
+) -> list[dict]:
+    """One proton-density map per tissue, for a partial-volume isochromat list.
+
+    A channel at or below ``threshold`` is left at 0 and is not an isochromat.
+    Where the channel is above the cutoff, proton density is that stored
+    channel times the same scale ``build_digital_brain_phantom`` uses
+    (WM 0.85, GM 0.80, CSF 1). T1 and T2 are that class's single literature
+    constants. They are not a within-class map.
+
+    The qMRI hero still paints one T1 and one T2 per winning label. This
+    function does not write those maps. The k-space demo simulates one point
+    isochromat per map and lets MRzero sum isochromats that share a voxel.
+    """
+    channels = {"WM": pd_wm, "GM": pd_gm, "CSF": pd_csf}
+    out = []
+    for name, channel in channels.items():
+        stored = np.asarray(channel, dtype=np.float32)
+        params = _RELAX[name]
+        weight = np.float32(_PD_SCALE[name])
+        pd = np.where(stored > np.float32(threshold), stored * weight, np.float32(0.0))
+        out.append(
+            {
+                "name": name,
+                "pd": np.ascontiguousarray(pd, dtype=np.float32),
+                "t1": np.float32(1.0 / params["R1f"]),
+                "t2": np.float32(params["T2f"]),
+                "pd_scale": float(_PD_SCALE[name]),
+                "threshold": float(threshold),
+            }
+        )
+    return out
+
+
+def partial_volume_summary(compartments: list[dict]) -> dict:
+    """Counts and the sentence that says what is still a single relaxation."""
+    masks = [(item["name"], np.asarray(item["pd"]) > 0) for item in compartments]
+    count = np.zeros(masks[0][1].shape, dtype=np.int16)
+    for _name, mask in masks:
+        count += mask.astype(np.int16)
+    by_count = {
+        str(n): int(np.count_nonzero(count == n)) for n in range(int(count.max()) + 1)
+    }
+    pure = {}
+    for name, mask in masks:
+        others = count[mask] == 1
+        values = next(item["pd"] for item in compartments if item["name"] == name)[mask]
+        pure_values = values[others] if np.any(mask) else values
+        pure[name] = {
+            "n_voxels": int(np.count_nonzero(mask)),
+            "n_single_compartment": int(np.count_nonzero(others)) if np.any(mask) else 0,
+            "single_compartment_pd_cv": (
+                float(np.std(pure_values) / np.mean(pure_values)) if pure_values.size else float("nan")
+            ),
+        }
+    return {
+        "model": (
+            "One point isochromat per BrainWeb WM, GM, or CSF channel above 0.01. "
+            "MRzero-Core TissueDict.build concatenates those isochromats, so a voxel "
+            "with more than one channel is the sum of non-exchanging compartments. "
+            "This is not TissueDict.combine, which averages T1 and T2 and which "
+            "MRzero describes as no partial volume. "
+            "It is the same sum the BrainWeb MRI simulator uses when it weights each "
+            "tissue signal by the fuzzy fraction (Kwan, Evans, and Pike, IEEE TMI 1999). "
+            "This demo is not a reproduction of that simulator."
+        ),
+        "threshold": float(compartments[0]["threshold"]),
+        "pd_scale": {item["name"]: item["pd_scale"] for item in compartments},
+        "t1_s": {item["name"]: float(item["t1"]) for item in compartments},
+        "t2_s": {item["name"]: float(item["t2"]) for item in compartments},
+        "n_isochromats": {name: int(np.count_nonzero(mask)) for name, mask in masks},
+        "n_isochromats_total": int(sum(np.count_nonzero(mask) for _name, mask in masks)),
+        "n_voxels_by_compartment_count": by_count,
+        "per_tissue": pure,
+        "single_compartment": (
+            "A voxel with only one channel above 0.01 keeps that class's one T1 and one T2. "
+            "BrainWeb subject 04 does not store a within-class T1 or T2 map, and none was added. "
+            "The remaining proton-density spread inside those voxels is the stored fuzzy channel."
+        ),
+        "omitted": [
+            "fat",
+            "muscle",
+            "skin",
+            "skull",
+            "vessels",
+            "glial matter",
+            "connective tissue",
+        ],
+        "omitted_reason": (
+            "The committed npz stores WM, GM, and CSF only. "
+            "MRzero's 3T BrainWeb json also lists fat and vessels. "
+            "Fat is not simulated: its short T1 would set the 0-to-max display window, "
+            "and that json shifts fat by -440 Hz, which this on-grid IFFT does not model. "
+            "Vessels are not a channel in the npz. "
+            "Skull, muscle, skin, glial matter, and connective tissue are not simulated. "
+            "No synthetic B0 or B1 map was added."
+        ),
+    }
+
+
 def build_digital_brain_phantom(npz_path: Path | None = None) -> BrainPhantom:
     """Build ``BrainPhantom`` maps from BrainWeb WM/GM/CSF PD channels."""
     arrays, meta = load_brainweb_slice(npz_path)
