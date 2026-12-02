@@ -8,7 +8,7 @@ The Demo figures are BrainWeb subject 04, mid-axial **z = 182**. Official quanti
 
 ## Demo
 
-Committed figures come from `python scripts/run_demo.py --phantom brain --seed 42` (analytic VFA/T2; Sled–Pike RP MPM + qMT synthesis; R1f from VFA; `clamp_csf=false`; `--qmt-step 1`). Each comparison panel is **reference | fit | error**. These are internal-consistency checks on a digital phantom, not physical validation. The slice is the mid-axial BrainWeb hero (subject 04, **z = 182**). Non-exchanging multi-compartment mixing is a model assumption. Intermediate values at tissue boundaries are effective parameters, not a new tissue class and not invented intra-tissue texture. Deep white matter and ventricular CSF that are only one channel remain uniform in T1 and T2. Bright ventricles on the T1 and T2 maps follow the design values (CSF T1 = 4.0 s, T2 ≈ 0.33 s), the opposite of T1-weighted anatomy, not a fit failure.
+Committed figures come from `python scripts/run_demo.py --phantom brain --seed 42` (analytic VFA/T2; Sled–Pike RP MPM + qMT synthesis; R1f from VFA; `clamp_csf=false`; `--qmt-step 1`). Each map row is **reference | fit | error**. Truth and error for T1, T2, MTR, and MTsat use single-compartment voxels only; mixed voxels are left blank there and must not be read as recovery error or fit failure. PD and MTV truth and error use the full brain mask. The fit column is always on brain voxels. These are internal-consistency checks on a digital phantom, not physical validation. The slice is the mid-axial BrainWeb hero (subject 04, **z = 182**). Non-exchanging multi-compartment mixing is a model assumption. Intermediate values at tissue boundaries are effective parameters, not a new tissue class and not invented intra-tissue texture. Deep white matter and ventricular CSF that are only one channel remain uniform in T1 and T2. Bright ventricles on the T1 and T2 maps follow the design values (CSF T1 = 4.0 s, T2 ≈ 0.33 s), the opposite of T1-weighted anatomy, not a fit failure.
 
 The preview below plays the pulse-sequence waveform, the method, and the results in that order. It is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. Each frame is the committed PNG, scaled to one canvas. Maps are not redrawn. Regenerate with `python scripts/make_demo_preview.py` (install Pillow first). The script reads only those three PNGs and does not refit.
 
@@ -20,7 +20,7 @@ The same run as a signal-and-model walkthrough: [`fitting_walkthrough.gif`](docs
 
 ![Signal and model walkthrough at the white-matter, gray-matter, and CSF ROIs](docs/demo_outputs/fitting_walkthrough.gif)
 
-Hero summary (seed 42), rounded from that JSON. The overview prints R² to four decimal places. MTsat R² is **0.9996** (JSON **0.999559**), not 1.000.
+Hero summary (seed 42), rounded from that JSON. The table and the printed R² cells below are still the committed official record in [`metrics.json`](docs/demo_outputs/metrics.json) (unreplaced hero assets). They are not yet updated to the non-exchanging compartment-sum forward model. When those assets are replaced, the table and the sentences that quote it will be updated together from the new JSON and must not keep “about 0.007” as a result of the new object. The overview prints R² to four decimal places. MTsat R² is **0.9996** (JSON **0.999559**), not 1.000.
 
 | Map | nmae | bias | R² |
 |-----|------|------|-----|
@@ -33,7 +33,7 @@ Hero summary (seed 42), rounded from that JSON. The overview prints R² to four 
 | qMT F (WM) | 0.0233 | −0.0023 | undefined |
 | qMT kr (WM) | 0.0518 | +0.556 s⁻¹ | undefined |
 
-PD and MTV still disagree with the design array by about 0.007. [Limits](docs/limits.md) states what that residual is, why MTsat R² is not a perfect score, and the qMT kr floor. Hero `mtv_nontrivial` is true under the existing bounds (nmae ≤ 0.20 and |bias| ≤ 0.02). Those bounds were not loosened. The bias is not zero.
+PD and MTV still disagree with the design array by about 0.007 in that unreplaced JSON. [Limits](docs/limits.md) states what that residual is, why MTsat R² is not a perfect score, and the qMT kr floor. That “about 0.007” line is not a result of the new forward object. Hero `mtv_nontrivial` is true under the existing bounds (nmae ≤ 0.20 and |bias| ≤ 0.02). Those bounds were not loosened. The bias is not zero.
 
 The circular **MRzero** run is supporting recovery testing. It does not replace these figures. Its maps are [`circular_maps.png`](docs/demo_outputs/circular_maps.png), [`circular_qmt_maps.png`](docs/demo_outputs/circular_qmt_maps.png), and [`circular_metrics.json`](docs/demo_outputs/circular_metrics.json). On that disk the same MTV comparison is nmae 0.162, bias +0.0094, R² 0.593, and `mtv_nontrivial` is true. Every CSF voxel there has one proton density, so the median and the mean match.
 
@@ -45,8 +45,8 @@ Cartesian CG-SENSE (circular disk and this BrainWeb slice) and the k-space filli
 - **Phantom.** Hero data are `data/brainweb/brainweb_subj04_slice182_sub2.npz` (anatomical axial, z = 182, in-plane subsample 2). `python scripts/run_demo.py` with no flag runs the circular 32×32 disk through MRzero. That path is for recovery checks. It does not replace the hero figures. That disk is not a brain, and it is not the source of the quantitative hero maps.
 - **Partial volume.** Official signals use a non-exchanging multi-compartment sum, not winner-take-all paint. Winner-take-all paint is still used for display, ROI rules, and locked recon paths, and is not the forward model for the official quantitative signals. Single-compartment voxels keep the original class parameters. Fitted values at mixed boundaries are effective parameters, not a new tissue class. See [Limits](docs/limits.md).
 - **Hero VFA / T2.** Analytic Ernst spoiled GRE and a mono-exponential spin echo, because the slice is too large for per-voxel MRzero. The circular path runs MRzero `isochromat_sim`. The [k-space filling](docs/kspace-filling.md) section runs one MRzero-Core phase graph on the processed 216×180 slice (further downsample factor 1, voxel 1.0 mm, no interpolation). It does not replace the hero VFA/T2 fit.
-- **MTsat R² and residual kr.** The overview prints MTsat R² as **0.9996** (JSON **0.999559**), not 1.000. White-matter kr bias is about **+0.56 s⁻¹** because R1r is fixed equal to the VFA R1f. At the CSF ROI, fitted F is 0.00083, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0).
-- **PD / MTV.** Hero PD and MTV still disagree with the design array by about 0.007. The bias is not zero.
+- **MTsat R² and residual kr.** The overview prints MTsat R² as **0.9996** (JSON **0.999559**), not 1.000. Those MTsat figures are still the unreplaced official record in `docs/demo_outputs/metrics.json`, not results of the new forward model. White-matter kr bias is about **+0.56 s⁻¹** because R1r is fixed equal to the VFA R1f. At the CSF ROI, fitted F is 0.00083, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0).
+- **PD / MTV.** Hero PD and MTV still disagree with the design array by about 0.007 in the committed `docs/demo_outputs/metrics.json` (unreplaced hero assets). Those figures are not results of the new compartment-sum forward model. The bias is not zero.
 
 The full limits, including what each metric is compared to, the qMT protocol, coil gain, and the CSF-median MTV scale, are in [Limits](docs/limits.md).
 

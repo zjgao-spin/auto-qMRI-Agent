@@ -39,7 +39,77 @@ from auto_qmri.qmrlab.t2_relaxometry import fit_t2_mese
 from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
 from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences
 from auto_qmri.simulate_data import MPM_MT, MPM_PD, MPM_T1, design_mtr_mtsat, synthesize
-from auto_qmri.viz import save_map_comparison
+from auto_qmri.viz import (
+    save_compartment_geometry,
+    save_map_comparison,
+    save_wta_boundary_diagnostic,
+)
+
+OFFICIAL_HERO_WAVEFORM = ROOT / "docs" / "demo_outputs" / "sequence_waveform.png"
+OFFICIAL_HERO_SCHEMATIC = ROOT / "docs" / "demo_outputs" / "method_schematic.png"
+
+
+def _brainweb_metrics_note(synthesis_meta: dict | None) -> str:
+    common_tail = (
+        "qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. "
+        "MTR and MTsat are compared to design values of the two-pool model "
+        "(not a noiseless copy of the simulated volumes). Channel noise is only "
+        "partially correlated, so a shared scale does not cancel in the ratios. "
+        "At the demo SNR those ratio R² values can still sit near 1 because the "
+        "MT contrast is large; that is high-SNR agreement with the design model, "
+        "and a cancelling-noise self-copy is rejected even when its R² is also ~1. "
+        "MTV uses the phantom design array (1 - PD after the CSF median is set to 1), "
+        "not a noiseless self-reference of the same mtv fit. The design array and "
+        "fit_mtv both call csf_pd_scale, which is that median. Mezer et al. (2013) "
+        "set CSF water to 1 on ventricular CSF after partial volume is removed. "
+        "The BrainWeb mask does not do that: a voxel is labeled CSF when its CSF "
+        "fraction exceeds 0.01 and it is not already white or gray matter, so a "
+        "low tail stays in the sample and pulls the mean below the pure-CSF mode. "
+        "The median stays on the mode. That is a robustness choice for this mask, "
+        "not a claim that the 2013 paper names the median. The fit finds CSF from "
+        "its T1 threshold and does not read the design labels; both samples are "
+        "summarized by the median. The circular disk assigns one proton density "
+        "to every CSF voxel, so the median and the mean match and the choice does "
+        "not move that phantom. "
+        "VFA noise on the T1 and M0 that enter mtv is independent across voxels, "
+        "so copying the fit onto itself is not this comparison. "
+        "PD uses the same CSF-median calibration of M0, compared with phantom PD "
+        "divided by the same median. Any PD or MTV bias that remains is not a "
+        "mean-versus-median mismatch. The receive field is still a Gaussian smooth "
+        "of white-matter M0, and MTV is still the simplified 1 - PD step. "
+        "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
+        f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
+        "scale failure and is reported in the metrics, including the overview box. "
+        "qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and "
+        "17235 Hz at 142°, 426° and 1000°. Two powers do not separate F from kr "
+        "at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma "
+        "uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. "
+        "The fit is voxelwise when qmt_step is 1. WM F and kr R² stay undefined "
+        "when the reference is constant inside WM and the fit is not exact. "
+        "kr is still a little noisier than F. A few percent of CSF voxels can "
+        "still reach the F or kr bound; WM and GM do not, and the CSF median "
+        "stays near 0."
+    )
+    if synthesis_meta and synthesis_meta.get("brainweb_signal_model"):
+        return (
+            "Internal consistency on a digital phantom, not a diagnostic tool and not "
+            "validation against an independent physical measurement. "
+            "Official nmae in stats uses single-compartment voxels only for T1, T2, "
+            "MTR, MTsat, MTV, and qMT F/kr on single-channel WM, each against the "
+            "original literature parameters (MTR/MTsat use the two-pool design). "
+            "PD is compared to the linear PD design on the full brain mask. "
+            "Mixed-voxel residuals versus winner-take-all paint are in "
+            "brainweb_recovery.mixed_voxel_boundary and are boundary diagnostics, "
+            "not official nmae and not a fit failure. Map error panels blank mixed "
+            "voxels so cortical boundaries are not scored against WTA paint. "
+            + common_tail
+        )
+    return (
+        "Internal consistency on a digital phantom, not a diagnostic tool and not "
+        "validation against an independent physical measurement. "
+        "T1, T2, PD, MTV, and qMT F/kr are compared to phantom design maps. "
+        + common_tail
+    )
 
 
 def _undo_gre_t2_weight(m0: np.ndarray, t2: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -195,49 +265,7 @@ def main() -> int:
         "use_mrzero_vfa_t2": use_mrzero,
         "synthesis": data.get("synthesis_meta"),
         "comparisons": comparisons,
-        "metrics_note": (
-            "Internal consistency on a digital phantom, not a diagnostic tool and not "
-            "validation against an independent physical measurement. "
-            "T1, T2, PD, MTV, and qMT F/kr are compared to phantom design maps. "
-            "qMT R1f is 1/T1 from the VFA fit; CSF F and kr are fitted, not forced to 0. "
-            "MTR and MTsat are compared to design values of the two-pool model "
-            "(not a noiseless copy of the simulated volumes). Channel noise is only "
-            "partially correlated, so a shared scale does not cancel in the ratios. "
-            "At the demo SNR those ratio R² values can still sit near 1 because the "
-            "MT contrast is large; that is high-SNR agreement with the design model, "
-            "and a cancelling-noise self-copy is rejected even when its R² is also ~1. "
-            "MTV uses the phantom design array (1 - PD after the CSF median is set to 1), "
-            "not a noiseless self-reference of the same mtv fit. The design array and "
-            "fit_mtv both call csf_pd_scale, which is that median. Mezer et al. (2013) "
-            "set CSF water to 1 on ventricular CSF after partial volume is removed. "
-            "The BrainWeb mask does not do that: a voxel is labeled CSF when its CSF "
-            "fraction exceeds 0.01 and it is not already white or gray matter, so a "
-            "low tail stays in the sample and pulls the mean below the pure-CSF mode. "
-            "The median stays on the mode. That is a robustness choice for this mask, "
-            "not a claim that the 2013 paper names the median. The fit finds CSF from "
-            "its T1 threshold and does not read the design labels; both samples are "
-            "summarized by the median. The circular disk assigns one proton density "
-            "to every CSF voxel, so the median and the mean match and the choice does "
-            "not move that phantom. "
-            "VFA noise on the T1 and M0 that enter mtv is independent across voxels, "
-            "so copying the fit onto itself is not this comparison. "
-            "PD uses the same CSF-median calibration of M0, compared with phantom PD "
-            "divided by the same median. Any PD or MTV bias that remains is not a "
-            "mean-versus-median mismatch. The receive field is still a Gaussian smooth "
-            "of white-matter M0, and MTV is still the simplified 1 - PD step. "
-            "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
-            f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
-            "scale failure and is reported in the metrics, including the overview box. "
-            "qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and "
-            "17235 Hz at 142°, 426° and 1000°. Two powers do not separate F from kr "
-            "at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma "
-            "uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. "
-            "The fit is voxelwise when qmt_step is 1. WM F and kr R² stay undefined "
-            "when the reference is constant inside WM and the fit is not exact. "
-            "kr is still a little noisier than F. A few percent of CSF voxels can "
-            "still reach the F or kr bound; WM and GM do not, and the CSF median "
-            "stays near 0."
-        ),
+        "metrics_note": _brainweb_metrics_note(data.get("synthesis_meta")),
         "stats": stats,
         "brainweb_recovery": (
             {
@@ -286,35 +314,92 @@ def main() -> int:
     metrics_path.write_text(json.dumps(note, indent=2) + "\n")
 
     fig_dir = out / "figures"
-    save_map_comparison(
-        fig_dir / "maps.png",
-        [
-            (t1, phantom.T1, "T1 [s]"),
-            (t2, phantom.T2, "T2 [s]"),
-            (pd_map, pd_ref, "PD (CSF=1)"),
-            (mtr, mtr_ref, "MTR [%]"),
-            (mtsat, mtsat_ref, "MTsat [%]"),
-            (mtv_out["MTV"], mtv_ref, "MTV"),
-        ],
-        mask,
-    )
-    save_map_comparison(
-        fig_dir / "qmt_maps.png",
-        [
-            (qmt_fit["F"], phantom.F, "qMT F"),
-            (qmt_fit["kr"], phantom.kr, "qMT kr [1/s]"),
-            (mtv_out["CoilGain"], data.get("CoilGain_true", mtv_out["CoilGain"]), "Coil gain"),
-        ],
-        mask,
-    )
+    fig_dir.mkdir(parents=True, exist_ok=True)
+    wave = fig_dir / "sequence_waveform.png"
+    schematic = fig_dir / "method_schematic.png"
+    overview = fig_dir / "demo_overview.png"
+    if args.phantom == "brain":
+        shutil.copy2(OFFICIAL_HERO_WAVEFORM, wave)
+        shutil.copy2(OFFICIAL_HERO_SCHEMATIC, schematic)
+    if brainweb_compartments is not None:
+        lit = literature_maps_on_single_compartment(brainweb_compartments)
+        sc_mask_bool = single_compartment_mask(brainweb_compartments)
+        mixed_mask_bool = mixed_compartment_mask(brainweb_compartments)
+        wm_only = (np.asarray(brainweb_compartments[0]["pd"]) > 0) & sc_mask_bool
+        full_brain = np.ones_like(sc_mask_bool, dtype=bool)
+        save_map_comparison(
+            fig_dir / "maps.png",
+            [
+                (t1, lit["T1"], "T1 [s]"),
+                (t2, lit["T2"], "T2 [s]"),
+                (pd_map, pd_ref, "PD (CSF=1)"),
+                (mtr, mtr_ref, "MTR [%]"),
+                (mtsat, mtsat_ref, "MTsat [%]"),
+                (mtv_out["MTV"], mtv_ref, "MTV (PD-cal design)"),
+            ],
+            mask,
+            compare_masks=[
+                sc_mask_bool,
+                sc_mask_bool,
+                full_brain,
+                sc_mask_bool,
+                sc_mask_bool,
+                full_brain,
+            ],
+        )
+        save_map_comparison(
+            fig_dir / "qmt_maps.png",
+            [
+                (qmt_fit["F"], lit["F"], "qMT F"),
+                (qmt_fit["kr"], lit["kr"], "qMT kr [1/s]"),
+                (mtv_out["CoilGain"], data.get("CoilGain_true", mtv_out["CoilGain"]), "Coil gain"),
+            ],
+            mask,
+            compare_masks=[wm_only, wm_only, full_brain],
+        )
+        save_wta_boundary_diagnostic(
+            fig_dir / "maps_wta_boundary_diagnostic.png",
+            [
+                (t1, phantom.T1, "T1 [s]"),
+                (t2, phantom.T2, "T2 [s]"),
+            ],
+            mixed_mask_bool,
+            mask,
+        )
+        save_compartment_geometry(
+            fig_dir / "compartment_geometry.png",
+            sc_mask_bool,
+            mixed_mask_bool,
+            mask,
+        )
+    else:
+        backend = data["synthesis_meta"]["vfa_t2_backend"]
+        if args.phantom != "brain":
+            plot_sequence_waveform(wave)
+            plot_method_schematic(schematic, vfa_t2_backend=backend)
+        save_map_comparison(
+            fig_dir / "maps.png",
+            [
+                (t1, phantom.T1, "T1 [s]"),
+                (t2, phantom.T2, "T2 [s]"),
+                (pd_map, pd_ref, "PD (CSF=1)"),
+                (mtr, mtr_ref, "MTR [%]"),
+                (mtsat, mtsat_ref, "MTsat [%]"),
+                (mtv_out["MTV"], mtv_ref, "MTV"),
+            ],
+            mask,
+        )
+        save_map_comparison(
+            fig_dir / "qmt_maps.png",
+            [
+                (qmt_fit["F"], phantom.F, "qMT F"),
+                (qmt_fit["kr"], phantom.kr, "qMT kr [1/s]"),
+                (mtv_out["CoilGain"], data.get("CoilGain_true", mtv_out["CoilGain"]), "Coil gain"),
+            ],
+            mask,
+        )
 
     if args.phantom == "brain":
-        wave = fig_dir / "sequence_waveform.png"
-        schematic = fig_dir / "method_schematic.png"
-        overview = fig_dir / "demo_overview.png"
-        backend = data["synthesis_meta"]["vfa_t2_backend"]
-        plot_sequence_waveform(wave)
-        plot_method_schematic(schematic, vfa_t2_backend=backend)
         meta = phantom.brainweb_meta
         plot_demo_overview(
             overview,
