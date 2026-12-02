@@ -1,0 +1,95 @@
+{
+  "method": "cartesian_cg_sense",
+  "scope": "Educational digital-phantom demo on the circular WM/GM/CSF disk. The disk is not a brain. Not a clinical diagnostic tool. Not in-vivo or scanner validation. Not an MRzero isochromat simulation.",
+  "claim": "Cartesian special case of conjugate-gradient SENSE with known sensitivities (Pruessmann et al., MRM 2001): uniform ky undersampling, FFT encoding, no gridding, no density compensation, no Tikhonov term. Not a reproduction of Pruessmann et al., MRM 2001. Not a reproduction of Maier et al., MRM 2021, whose challenge used radial in-vivo brain and heart data.",
+  "not_done": [
+    "radial or spiral trajectories",
+    "gridding and density compensation",
+    "Tikhonov regularization",
+    "sensitivity estimation (Walsh, ESPIRiT, JSENSE)",
+    "the 1999 per-voxel Cartesian SENSE unfold",
+    "MRzero isochromat imaging",
+    "BrainWeb",
+    "in-vivo or scanner data",
+    "the Maier et al. 2021 challenge datasets and error tables"
+  ],
+  "phantom": "build_brain_phantom circular WM/GM/CSF disk, not a brain, not BrainWeb",
+  "protocol": {
+    "matrix": 64,
+    "fov_m": 0.192,
+    "requested_tr_s": 0.015,
+    "played_tr_s": 0.014990000000000028,
+    "te_s": 0.0024300000000000003,
+    "flip_deg": 20.0,
+    "acceleration": 2,
+    "n_coils": 4,
+    "n_phase_encodes": 32,
+    "kspace_snr": 30.0,
+    "seed": 42,
+    "ky_indices": [
+      0,
+      2,
+      4,
+      6,
+      8,
+      10,
+      12,
+      14,
+      16,
+      18,
+      20,
+      22,
+      24,
+      26,
+      28,
+      30,
+      32,
+      34,
+      36,
+      38,
+      40,
+      42,
+      44,
+      46,
+      48,
+      50,
+      52,
+      54,
+      56,
+      58,
+      60,
+      62
+    ]
+  },
+  "trajectory": {
+    "kx_err_per_m": 1.0749090506578796e-10,
+    "ky_err_per_m": 5.144329406903125e-12,
+    "grid": "fftshift(fftfreq(n)) * n / fov"
+  },
+  "noise": {
+    "distribution": "circular complex Gaussian, independent across coils and samples",
+    "kspace_snr_definition": "rms(|fully sampled multi-coil k-space|) / sigma, with sigma**2 = E[|noise|**2]",
+    "sigma": 0.0007787432943279696
+  },
+  "cg": {
+    "iterations": 32,
+    "relative_residual": 3.5655655303943954e-09,
+    "hit_tolerance": true,
+    "max_iter": 80,
+    "tol": 1e-08,
+    "preconditioner": null,
+    "tikhonov": 0.0
+  },
+  "nrmse_magnitude_inside_disk": {
+    "fully_sampled_roemer": 0.008493088363597611,
+    "zero_filled_roemer": 0.3327131589371365,
+    "cg_sense": 0.02183518797733361
+  },
+  "nrmse_reference": "noiseless Ernst-weighted object magnitude, inside the disk mask",
+  "magnitude_sha256": {
+    "object": "46751fd863972ebd84387d3110967a5ce1c9342a59b65d556c2863fce28b771c",
+    "fully_sampled_roemer": "abe44d4805cbcf234eb225af0842e387449bfffeac87a04a8ae98ea73c973ff4",
+    "zero_filled_roemer": "1e048307409c75e24e34a2b9470fff924eed205da1b242ce6c756d79e7104708",
+    "cg_sense": "c02c31e10ed989a6558b9269d6e77b307a2eb60860d158cdeb204ea98734f4eb"
+  }
+}
