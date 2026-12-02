@@ -49,6 +49,14 @@ Cartesian CG-SENSE (circular disk and this BrainWeb slice) and the k-space filli
 
 The full limits, including what each metric is compared to, the qMT protocol, coil gain, and the CSF-median MTV scale, are in [Limits](docs/limits.md).
 
+## K-space filling
+
+The animation below is a separate path: the waveform of the simulated sequence, log k-space, and the partial IFFT, from one MRzero-Core phase-graph run on the processed 216×180 BrainWeb grid. It is not the source of the quantitative maps, not the CG-SENSE path, and not the circular disk. It is an educational digital-phantom demo, not in-vivo, and not a clinical diagnostic tool. The record and the long description are in [K-space filling](docs/kspace-filling.md).
+
+![Centric k-space filling on the BrainWeb digital phantom: waveform of the simulated sequence, log k-space, and the partial IFFT](docs/demo_outputs/kspace_process_brainweb.gif)
+
+Key frames: [`kspace_process_brainweb_keyframes.png`](docs/demo_outputs/kspace_process_brainweb_keyframes.png).
+
 ## Quick start
 
 ```bash
