@@ -16,9 +16,9 @@ The preview below plays the pulse-sequence waveform, the method, and the results
 
 Still frames from the same run (not repeated below): [`sequence_waveform.png`](docs/demo_outputs/sequence_waveform.png), [`method_schematic.png`](docs/demo_outputs/method_schematic.png), [`demo_overview.png`](docs/demo_outputs/demo_overview.png). Map grids: [`maps.png`](docs/demo_outputs/maps.png), [`qmt_maps.png`](docs/demo_outputs/qmt_maps.png). Exact values: [`metrics.json`](docs/demo_outputs/metrics.json).
 
-The same run as a signal-and-model walkthrough: [`fitting_walkthrough.gif`](docs/demo_outputs/fitting_walkthrough.gif) ([keyframes](docs/demo_outputs/fitting_walkthrough_keyframes.png)). Measured points and the model curve at the fitted parameters, then the fitted maps; not an optimizer trace. At the CSF centroid voxel, fitted F is near the lower bound, so kr is weakly constrained.
+The same run as a signal-and-model walkthrough: [`fitting_walkthrough.gif`](docs/demo_outputs/fitting_walkthrough.gif) ([keyframes](docs/demo_outputs/fitting_walkthrough_keyframes.png)). Measured points are the mean signal in three single-tissue ROIs (white matter, gray matter, and CSF), and the model curve is fitted to each mean curve; not an optimizer trace. The ROIs do not overlap. On the stored 217×181 hero slice they are: white matter, 49 voxels, center (row 67, col 111); gray matter, 49 voxels, center (row 57, col 45); CSF, 49 voxels, center (row 91, col 85). At the CSF ROI, fitted F is 0.00083, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0).
 
-![Signal and model walkthrough at the white-matter, gray-matter, and CSF centroids](docs/demo_outputs/fitting_walkthrough.gif)
+![Signal and model walkthrough at the white-matter, gray-matter, and CSF ROIs](docs/demo_outputs/fitting_walkthrough.gif)
 
 Hero summary (seed 42), rounded from that JSON. The overview prints R² to four decimal places. MTsat R² is **0.9996** (JSON **0.999559**), not 1.000.
 

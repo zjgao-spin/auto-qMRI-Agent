@@ -2,18 +2,19 @@
 """Build a fitting walkthrough GIF from one real seed-42 BrainWeb run.
 
 Frames are taken only from arrays of that run (contrast volumes and fitted
-maps). Closed-form maps are shown as maps plus measured points and the model
-curve at the fitted parameters. This script does not invent optimizer
-iterates, does not photograph maps.png, and does not write the official
-hero figures (demo_preview.gif, sequence_waveform.png, method_schematic.png,
-demo_overview.png, metrics.json, or other already-committed official images).
+maps). Curves use the mean signal of three locked single-tissue ROIs, then
+the same closed-form T1/T2/MTR/MTsat and Sled–Pike qMT fitters on each
+mean curve. This script does not invent optimizer iterates, does not
+photograph maps.png, and does not write the official hero figures
+(demo_preview.gif, sequence_waveform.png, method_schematic.png,
+demo_overview.png, or metrics.json).
 
 Typical use, after a scratch demo run that did not replace official files:
 
   python scripts/run_demo.py --phantom brain --seed 42 --out /tmp/aqmri-fitting-src --qmt-step 1
-  # contrast volumes must be saved from that same synthesize() call
-  python scripts/make_fitting_walkthrough.py --scratch /tmp/aqmri-fitting-src
+  python scripts/make_fitting_walkthrough.py --scratch /tmp/aqmri-fitting-src --out-dir /tmp/walkthrough-out
 
+--out-dir is required to be a directory other than docs/demo_outputs/.
 The script refuses to render unless stats in the scratch metrics.json match
 the committed docs/demo_outputs/metrics.json.
 """
@@ -26,9 +27,11 @@ import json
 import math
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -40,26 +43,32 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from auto_qmri.brainweb_phantom import build_digital_brain_phantom
-from auto_qmri.qmrlab.qmt_spgr import T2F_DEFAULT, T2R_DEFAULT
+from auto_qmri.qmrlab.mt_ratio import fit_mtr
+from auto_qmri.qmrlab.mt_sat import fit_mtsat
+from auto_qmri.qmrlab.qmt_spgr import T2F_DEFAULT, T2R_DEFAULT, _fit_voxel
 from auto_qmri.qmrlab.spgr_sledpike import default_qmt_protocol, spgr_srp_curve
 from auto_qmri.qmrlab.t2_relaxometry import fit_t2_mese
-from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
+from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1, fit_vfa_t1_vector
+from auto_qmri.simulate_data import MPM_MT, MPM_PD, MPM_T1
 
 # ---------------------------------------------------------------------------
-# Canvas and typography (English, DejaVu Sans, same family as the official
-# preview GIF). Layout is constant across frames.
+# Canvas and typography (IBM Plex Sans). Units on the figure use /s, not s⁻¹,
+# because IBM Plex Sans lacks the superscript minus. R² is used when present.
 # ---------------------------------------------------------------------------
 CANVAS_W = 1280
-CANVAS_H = 920
-MARGIN_X = 28
-MARGIN_Y = 18
+CANVAS_H = 1000
+MARGIN_X = 36
+MARGIN_Y = 22
 BG = (255, 255, 255)
-INK = (22, 22, 22)
-MUTED = (70, 70, 70)
-RULE = (214, 214, 214)
+INK = (17, 17, 17)
+MUTED = (80, 80, 80)
+RULE = (210, 210, 210)
 N_COLORS = 256
+CAPTION_LEADING = 18
+ROI_FILL_ALPHA = 0.28
+TARGET_RADIUS = 4.0
+TARGET_R2 = TARGET_RADIUS ** 2
 
-# Tissue marker colours, chosen to remain visible on viridis maps.
 TISSUE_LABEL = {"WM": 2, "GM": 1, "CSF": 3}
 TISSUE_ORDER = ("WM", "GM", "CSF")
 TISSUE_COLOR = {
@@ -69,6 +78,13 @@ TISSUE_COLOR = {
 }
 TISSUE_COLOR_HEX = {"WM": "#C8461E", "GM": "#14825A", "CSF": "#1E50BE"}
 
+# Locked geometry: centers (row, col) and voxel counts. Do not move or reshape.
+EXPECTED_ROI = {
+    "WM": {"center": (67, 111), "voxel_count": 49},
+    "GM": {"center": (57, 45), "voxel_count": 49},
+    "CSF": {"center": (91, 85), "voxel_count": 49},
+}
+
 OFFICIAL_HERO = (
     "demo_preview.gif",
     "sequence_waveform.png",
@@ -77,90 +93,110 @@ OFFICIAL_HERO = (
     "metrics.json",
 )
 
-FOOTER_COMMON = (
-    "Educational digital phantom. BrainWeb subject 04, axial z = 182, seed 42. "
+FOOTER_RUNNING = (
+    "BrainWeb subject 04, axial z = 182, seed 42  ·  educational digital phantom, not in-vivo"
+)
+FOOTER_FULL = (
     "Not a clinical diagnostic tool. Not in-vivo or scanner validation. "
     "The circular WM/GM/CSF disk is not this object."
 )
-FOOTER_T1T2 = (
-    "Bright ventricles are design contrast (CSF T1 = 4.0 s, T2 ≈ 0.33 s), "
-    "the opposite of T1-weighted anatomy."
-)
-FOOTER_QMT = (
-    "R1r is fixed equal to the VFA R1f. Residual white-matter kr bias is about +0.56 s⁻¹."
-)
-QMT_CSF_NOTE = (
-    "At the CSF centroid voxel, fitted F is near the lower bound (0.0001), so kr is "
-    "weakly constrained (fit 27.70 s⁻¹; design value 0). This point was not moved "
-    "after residuals were inspected."
+CSF_HONESTY = (
+    "At the CSF ROI (mean of 49 mask voxels, center row 91, col 85), fitted F is 0.00083, "
+    "near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0)."
 )
 
-# Hundredths of a second would be the GIF unit; Pillow takes milliseconds.
+# Expected rounded ROI-mean fits (seed 42), for a sanity check after recomputing.
+EXPECTED_ROI_FITS = {
+    "WM": {"T1": 1.111, "T2": 0.0715, "F": 0.1478, "kr": 25.58},
+    "GM": {"T1": 1.669, "T2": 0.100, "F": 0.0666, "kr": 17.18},
+    "CSF": {"T1": 3.996, "T2": 0.333, "F": 0.00083, "kr": 0.16},
+}
+
 DUR_MAP_MS = 2500
 DUR_CURVE_MS = 3500
 DUR_QMT_CURVE_MS = 4000
 DUR_METRICS_MS = 4500
 DUR_GRID_MS = 3000
 
+PLEX_VAR = Path(
+    "/usr/share/fonts/truetype/sand-box/google/IBM Plex Sans/IBMPlexSans-VariableFont_wdth,wght.ttf"
+)
+PLEX_STATIC = {
+    400: Path("/workspace/auto-qMRI-Agent-readme-draft/tools/fonts/IBMPlexSans-Regular.ttf"),
+    500: Path("/workspace/auto-qMRI-Agent-readme-draft/tools/fonts/IBMPlexSans-Medium.ttf"),
+    600: Path("/workspace/auto-qMRI-Agent-readme-draft/tools/fonts/IBMPlexSans-SemiBold.ttf"),
+}
 
-def _font_path(bold: bool) -> Path:
-    filename = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-    candidates = [
-        Path("/usr/share/fonts/truetype/dejavu") / filename,
-        Path("/usr/share/fonts/dejavu") / filename,
-        Path("/usr/local/share/fonts/dejavu") / filename,
-    ]
-    try:
-        import matplotlib
-    except ImportError:
-        matplotlib = None
-    if matplotlib is not None:
-        candidates.append(Path(matplotlib.get_data_path()) / "fonts" / "ttf" / filename)
-    for path in candidates:
-        if path.is_file():
-            return path
+
+def _plex_font(size: int, weight: int) -> ImageFont.FreeTypeFont:
+    static = PLEX_STATIC.get(weight)
+    if static is not None and static.is_file():
+        return ImageFont.truetype(str(static), size)
+    if PLEX_VAR.is_file():
+        font = ImageFont.truetype(str(PLEX_VAR), size)
+        font.set_variation_by_axes([float(weight), 100.0])
+        return font
     raise SystemExit(
-        f"Could not find {filename}. Install DejaVu Sans so the typography is deterministic."
+        "Could not find IBM Plex Sans (Regular / Medium / SemiBold). "
+        "Install IBM Plex Sans so the typography is deterministic."
     )
 
 
+def _plex_path_for_mpl(weight: int = 400) -> Path:
+    static = PLEX_STATIC.get(weight)
+    if static is not None and static.is_file():
+        return static
+    if PLEX_VAR.is_file():
+        return PLEX_VAR
+    raise SystemExit("Could not find IBM Plex Sans for matplotlib.")
+
+
 def _load_fonts() -> dict[str, ImageFont.FreeTypeFont]:
-    regular = str(_font_path(False))
-    bold = str(_font_path(True))
     return {
-        "title": ImageFont.truetype(bold, 22),
-        "caption": ImageFont.truetype(regular, 16),
-        "body": ImageFont.truetype(regular, 14),
-        "small": ImageFont.truetype(regular, 12),
-        "tiny": ImageFont.truetype(regular, 11),
-        "chip": ImageFont.truetype(bold, 13),
-        "footer": ImageFont.truetype(regular, 13),
-        "table": ImageFont.truetype(regular, 15),
-        "table_b": ImageFont.truetype(bold, 15),
-        "metric": ImageFont.truetype(bold, 16),
+        "title": _plex_font(20, 600),
+        "caption": _plex_font(13, 400),
+        "body": _plex_font(12, 400),
+        "small": _plex_font(11, 400),
+        "tiny": _plex_font(12, 400),
+        "chip": _plex_font(13, 500),
+        "footer": _plex_font(11, 400),
+        "table": _plex_font(13, 400),
+        "table_b": _plex_font(13, 500),
+        "medium": _plex_font(14, 500),
+        "metric": _plex_font(16, 500),
     }
 
 
-def _line_step(font: ImageFont.FreeTypeFont) -> int:
+def _line_step(font: ImageFont.FreeTypeFont, role: str | None = None) -> int:
+    if role == "caption":
+        return CAPTION_LEADING
     ascent, descent = font.getmetrics()
     return ascent + descent + 4
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
-    words = text.split()
+    """Wrap text. Blank lines in the input become empty output lines (paragraphs)."""
     lines: list[str] = []
-    current = ""
-    for word in words:
-        trial = word if not current else f"{current} {word}"
-        if font.getlength(trial) <= max_width:
-            current = trial
+    for paragraph in text.split("\n"):
+        if paragraph.strip() == "":
+            if lines and lines[-1] != "":
+                lines.append("")
             continue
-        if not current:
-            raise SystemExit(f"Word does not fit the canvas: {word}")
-        lines.append(current)
-        current = word
-    if current:
-        lines.append(current)
+        words = paragraph.split()
+        current = ""
+        for word in words:
+            trial = word if not current else f"{current} {word}"
+            if font.getlength(trial) <= max_width:
+                current = trial
+                continue
+            if not current:
+                raise SystemExit(f"Word does not fit the canvas: {word}")
+            lines.append(current)
+            current = word
+        if current:
+            lines.append(current)
+    if lines and lines[-1] == "":
+        lines.pop()
     return lines
 
 
@@ -171,9 +207,9 @@ def _sha256(path: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# README typography for the end-frame metrics (same rounding as the public README)
+# Official whole-slice metrics typography (same rounding as the public table;
+# units on the figure use /s and ASCII scientific notation).
 # ---------------------------------------------------------------------------
-_SUPER = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
 
 
 def _fmt_nmae(value: float) -> str:
@@ -197,7 +233,7 @@ def _fmt_sci(value: float, sig: int = 2) -> str:
     if mant >= 10:
         mant /= 10
         exp += 1
-    return f"{sign}{mant:.{sig - 1}f}×10{str(exp).translate(_SUPER)}"
+    return f"{sign}{mant:.{sig - 1}f}e{exp}"
 
 
 def _fmt_fixed(value: float, decimals: int) -> str:
@@ -221,7 +257,7 @@ def format_bias(key: str, value: float) -> str:
     if key == "qMT_F_WM":
         return _fmt_fixed(value, 4)
     if key == "qMT_kr_WM":
-        return _fmt_fixed(value, 3) + " s⁻¹"
+        return _fmt_fixed(value, 3) + " /s"
     return _fmt_fixed(value, 4)
 
 
@@ -236,16 +272,15 @@ ROW_LABELS = (
     ("qMT_kr_WM", "qMT kr (WM)"),
 )
 
-# Typography check against the committed README rounding for the seed-42 JSON.
 EXPECTED_README_ROWS = {
     "T1": ("0.0090", "+0.00035 s", "0.9980"),
-    "T2": ("0.0110", "+9.3×10⁻⁵ s", "0.9904"),
+    "T2": ("0.0110", "+9.3e-5 s", "0.9904"),
     "PD": ("0.0128", "+0.0070", "0.9932"),
     "MTR": ("0.0059", "−0.00088", "0.9975"),
-    "MTsat": ("0.0077", "+1.9×10⁻⁵", "0.9996"),
+    "MTsat": ("0.0077", "+1.9e-5", "0.9996"),
     "MTV": ("0.0231", "−0.0071", "0.9886"),
     "qMT_F_WM": ("0.0233", "−0.0023", "undefined"),
-    "qMT_kr_WM": ("0.0518", "+0.556 s⁻¹", "undefined"),
+    "qMT_kr_WM": ("0.0518", "+0.556 /s", "undefined"),
 }
 
 
@@ -265,10 +300,16 @@ def metrics_rows(stats: dict) -> list[tuple[str, str, str, str]]:
 
 
 def assert_readme_typography(stats: dict) -> None:
-    rows = {key: (_fmt_nmae(stats[key]["nmae"]), format_bias(key, stats[key]["bias"]), _fmt_r2(stats[key]["r2"])) for key, _ in ROW_LABELS}
+    rows = {
+        key: (
+            _fmt_nmae(stats[key]["nmae"]),
+            format_bias(key, stats[key]["bias"]),
+            _fmt_r2(stats[key]["r2"]),
+        )
+        for key, _ in ROW_LABELS
+    }
     if rows != EXPECTED_README_ROWS:
-        raise SystemExit(f"Metrics typography does not match the README rounding:\n{rows}")
-
+        raise SystemExit(f"Metrics typography does not match the expected rounding:\n{rows}")
 
 
 def _nan_eq(a, b) -> bool:
@@ -291,34 +332,157 @@ def compare_stats(official: dict, scratch: dict) -> list[str]:
         for metric, official_value in official_item.items():
             scratch_value = scratch_item.get(metric)
             if not _nan_eq(official_value, scratch_value):
-                diffs.append(f"stats.{key}.{metric}: official={official_value!r} scratch={scratch_value!r}")
+                diffs.append(
+                    f"stats.{key}.{metric}: official={official_value!r} scratch={scratch_value!r}"
+                )
     return diffs
 
 
-def choose_voxels(labels: np.ndarray, mask: np.ndarray) -> dict[str, dict]:
-    """Masked voxel of each tissue closest to that tissue's centroid.
+def choose_rois(labels: np.ndarray, mask: np.ndarray) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+    """Distance-transform maximum on each tissue mask, then a radius-4 disk.
 
-    Coordinates are recorded once and never moved after residuals are seen.
+    Ties: lexicographic maximum of (distance, row, column). The disk is
+    (dr)^2+(dc)^2 <= 16, then clipped to that tissue. Geometry is locked
+    to EXPECTED_ROI; this function does not inspect residuals.
     """
-    out: dict[str, dict] = {}
+    ny, nx = labels.shape
+    if mask.shape != (ny, nx):
+        raise SystemExit(f"mask shape {mask.shape} != labels {labels.shape}")
+    mask_b = mask > 0
+    rois: dict[str, np.ndarray] = {}
+    records: dict[str, dict] = {}
     for name, lab in TISSUE_LABEL.items():
-        sel = (labels == lab) & (mask > 0)
+        sel = (labels == lab) & mask_b
         if not np.any(sel):
             raise SystemExit(f"No masked voxels for tissue {name}")
+        dt = distance_transform_edt(sel)
         ys, xs = np.nonzero(sel)
-        cy = float(ys.mean())
-        cx = float(xs.mean())
-        k = int(np.argmin((ys - cy) ** 2 + (xs - cx) ** 2))
+        d = dt[ys, xs]
+        order = np.lexsort((xs, ys, d))
+        k = int(order[-1])
         row, col = int(ys[k]), int(xs[k])
-        out[name] = {
+        yy, xx = np.ogrid[:ny, :nx]
+        disk = (yy - row) ** 2 + (xx - col) ** 2 <= TARGET_R2
+        roi = disk & sel
+        expected = EXPECTED_ROI[name]
+        if (row, col) != expected["center"] or int(roi.sum()) != expected["voxel_count"]:
+            raise SystemExit(
+                f"ROI geometry for {name} is ({row}, {col}) n={int(roi.sum())}, "
+                f"expected {expected['center']} n={expected['voxel_count']}"
+            )
+        if bool(np.any(roi & (labels != lab))):
+            raise SystemExit(f"ROI {name} spills outside its tissue mask")
+        rois[name] = roi
+        records[name] = {
             "row": row,
             "col": col,
-            "centroid_row": cy,
-            "centroid_col": cx,
-            "distance_to_centroid": float(np.hypot(row - cy, col - cx)),
+            "center_row": row,
+            "center_col": col,
+            "voxel_count": int(roi.sum()),
+            "distance_transform_at_center": float(d[k]),
+            "target_radius_voxels": TARGET_RADIUS,
+            "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask",
+        }
+    overlaps = {
+        f"{a}-{b}": int(np.sum(rois[a] & rois[b]))
+        for a, b in (("WM", "GM"), ("WM", "CSF"), ("GM", "CSF"))
+    }
+    if any(v > 0 for v in overlaps.values()):
+        raise SystemExit(f"ROI overlap is not allowed: {overlaps}")
+    for rec in records.values():
+        rec["overlaps"] = overlaps
+    return rois, records
+
+
+def _mean_curve(volume: np.ndarray, roi: np.ndarray) -> np.ndarray | float:
+    data = np.asarray(volume)
+    if data.ndim == 2:
+        return float(np.mean(data[roi]))
+    return data[roi].mean(axis=0).astype(np.float64)
+
+
+def fit_roi_mean_curves(contrasts, phantom, rois: dict[str, np.ndarray], records: dict[str, dict]) -> dict[str, dict]:
+    """Average each ROI's signals, then run the official closed-form / Sled–Pike fitters."""
+    fa = np.asarray(contrasts["VFA_FA"], dtype=np.float64)
+    tr = float(contrasts["VFA_TR"])
+    te = np.asarray(contrasts["MESE_TE"], dtype=np.float64)
+    angles, offsets = default_qmt_protocol()
+    out: dict[str, dict] = {}
+    for name in TISSUE_ORDER:
+        roi = rois[name]
+        rec = records[name]
+        vfa = np.asarray(_mean_curve(contrasts["VFA"], roi), dtype=np.float64)
+        mese = np.asarray(_mean_curve(contrasts["MESE"], roi), dtype=np.float64)
+        pdw = float(_mean_curve(contrasts["PDw"], roi))
+        t1w = float(_mean_curve(contrasts["T1w"], roi))
+        mton = float(_mean_curve(contrasts["MTon"], roi))
+        mtoff = float(_mean_curve(contrasts["MToff"], roi))
+        qmt = np.asarray(_mean_curve(contrasts["qMTdata"], roi), dtype=np.float64)
+        t1, m0 = fit_vfa_t1_vector(vfa, fa, tr)
+        t2, s0 = t2_s0_from_echoes(mese, te)
+        mtr = float(fit_mtr(np.array([[mton]]), np.array([[mtoff]]))[0, 0])
+        mtsat_map, _r1 = fit_mtsat(
+            np.array([[mton]]), np.array([[t1w]]), np.array([[pdw]]), MPM_MT, MPM_T1, MPM_PD
+        )
+        mtsat = float(mtsat_map[0, 0])
+        r1f = 1.0 / max(float(t1), 1e-6)
+        f_val, kr_val = _fit_voxel(qmt, r1f, angles, offsets)
+        design = {
+            "T1": float(np.mean(np.asarray(phantom.T1)[roi])),
+            "T2": float(np.mean(np.asarray(phantom.T2)[roi])),
+            "F": float(np.mean(np.asarray(phantom.F)[roi])),
+            "kr": float(np.mean(np.asarray(phantom.kr)[roi])),
+        }
+        expected = EXPECTED_ROI_FITS[name]
+        if name == "CSF":
+            ok = (
+                round(t1, 3) == expected["T1"]
+                and round(t2, 3) == expected["T2"]
+                and abs(f_val - expected["F"]) < 5e-6
+                and round(kr_val, 2) == expected["kr"]
+            )
+        else:
+            t2_ok = round(t2, 4) == expected["T2"] or round(t2, 3) == expected["T2"]
+            ok = (
+                round(t1, 3) == expected["T1"]
+                and t2_ok
+                and abs(f_val - expected["F"]) < 5e-5
+                and round(kr_val, 2) == expected["kr"]
+            )
+        if not ok:
+            raise SystemExit(
+                f"ROI-mean fits for {name} do not match the expected table: "
+                f"T1={t1:.6f} T2={t2:.6f} F={f_val:.8f} kr={kr_val:.6f}"
+            )
+        out[name] = {
+            "center": (rec["center_row"], rec["center_col"]),
+            "voxel_count": rec["voxel_count"],
+            "mean_curves": {
+                "VFA": vfa,
+                "VFA_FA": fa,
+                "VFA_TR": tr,
+                "MESE": mese,
+                "MESE_TE": te,
+                "PDw": pdw,
+                "T1w": t1w,
+                "MTon": mton,
+                "MToff": mtoff,
+                "qMTdata": qmt,
+            },
+            "fits": {
+                "T1": float(t1),
+                "M0": float(m0),
+                "T2": float(t2),
+                "T2_S0": float(s0),
+                "MTR": mtr,
+                "MTsat": mtsat,
+                "F": float(f_val),
+                "kr": float(kr_val),
+                "R1f": float(r1f),
+            },
+            "design": design,
         }
     return out
-
 
 def window_from_finished(arr: np.ndarray, mask: np.ndarray, kind: str) -> tuple[float, float]:
     v = np.asarray(arr, dtype=np.float64)[mask > 0]
@@ -446,59 +610,52 @@ def nearest_letterbox(
     return canvas, scale, ox, oy
 
 
-def voxel_to_slot(row: int, col: int, scale: float, ox: int, oy: int) -> tuple[int, int]:
-    return int(round(ox + (col + 0.5) * scale)), int(round(oy + (row + 0.5) * scale))
+
+def upsample_mask(mask: np.ndarray, scale: float, ox: int, oy: int, width: int, height: int) -> np.ndarray:
+    ny, nx = mask.shape
+    tw, th = int(round(nx * scale)), int(round(ny * scale))
+    im = Image.fromarray((mask.astype(np.uint8) * 255), mode="L").resize((tw, th), Image.Resampling.NEAREST)
+    canvas = Image.new("L", (width, height), 0)
+    canvas.paste(im, (ox, oy))
+    return np.asarray(canvas) > 0
 
 
-def draw_markers(
-    image: Image.Image,
-    voxels: dict[str, dict],
+def overlay_rois(
+    dest: Image.Image,
+    roi_masks: dict[str, np.ndarray],
     scale: float,
     ox: int,
     oy: int,
-    radius: int | None = None,
+    fill_alpha: float = ROI_FILL_ALPHA,
 ) -> None:
-    draw = ImageDraw.Draw(image)
-    if radius is None:
-        radius = max(3, int(round(max(scale * 1.2, 3))))
+    """Colored stroke + light fill, with a white halo. Full-slice outlines, no zoom inset."""
+    arr = np.asarray(dest).copy()
+    h, w = arr.shape[:2]
     for name in TISSUE_ORDER:
-        v = voxels[name]
-        x, y = voxel_to_slot(v["row"], v["col"], scale, ox, oy)
-        color = TISSUE_COLOR[name]
-        # Hollow box plus a centre dot, so nearby centroid voxels stay distinct.
-        draw.rectangle([x - radius, y - radius, x + radius, y + radius], outline=color, width=2)
-        draw.ellipse([x - 1, y - 1, x + 1, y + 1], fill=color)
+        up = upsample_mask(roi_masks[name], scale, ox, oy, w, h)
+        color = np.array(TISSUE_COLOR[name], dtype=np.float64)
+        fill = arr[up].astype(np.float64)
+        arr[up] = np.clip(fill * (1.0 - fill_alpha) + color * fill_alpha, 0, 255).astype(np.uint8)
+        neigh = np.ones_like(up)
+        neigh[1:, :] &= up[:-1, :]
+        neigh[:-1, :] &= up[1:, :]
+        neigh[:, 1:] &= up[:, :-1]
+        neigh[:, :-1] &= up[:, 1:]
+        border = up & ~neigh
 
+        def dilate(b: np.ndarray) -> np.ndarray:
+            o = b.copy()
+            o[1:, :] |= b[:-1, :]
+            o[:-1, :] |= b[1:, :]
+            o[:, 1:] |= b[:, :-1]
+            o[:, :-1] |= b[:, 1:]
+            return o
 
-def draw_zoom_inset(
-    image: Image.Image,
-    rgb: np.ndarray,
-    voxels: dict[str, dict],
-    mask: np.ndarray,
-    fonts: dict[str, ImageFont.FreeTypeFont],
-    box: tuple[int, int, int, int],
-) -> None:
-    """Nearest-neighbour crop around the three centroid voxels (they sit close)."""
-    rows = [voxels[n]["row"] for n in TISSUE_ORDER]
-    cols = [voxels[n]["col"] for n in TISSUE_ORDER]
-    margin = 16
-    r0 = max(0, min(rows) - margin)
-    r1 = min(rgb.shape[0], max(rows) + margin + 1)
-    c0 = max(0, min(cols) - margin)
-    c1 = min(rgb.shape[1], max(cols) + margin + 1)
-    crop = rgb[r0:r1, c0:c1]
-    x0, y0, x1, y1 = box
-    slot_w, slot_h = x1 - x0, y1 - y0
-    zoom, scale, ox, oy = nearest_letterbox(crop, slot_w, slot_h)
-    # Markers in crop coordinates.
-    crop_voxels = {
-        n: {"row": voxels[n]["row"] - r0, "col": voxels[n]["col"] - c0} for n in TISSUE_ORDER
-    }
-    draw_markers(zoom, crop_voxels, scale, ox, oy, radius=max(4, int(round(scale * 1.4))))
-    image.paste(zoom, (x0, y0))
-    draw = ImageDraw.Draw(image)
-    draw.rectangle([x0, y0, x1 - 1, y1 - 1], outline=INK, width=1)
-    draw.text((x0 + 4, y0 + 3), "Zoom", font=fonts["tiny"], fill=INK)
+        halo = dilate(dilate(border))
+        outline = dilate(border)
+        arr[halo] = np.array((255, 255, 255), dtype=np.uint8)
+        arr[outline] = np.array(TISSUE_COLOR[name], dtype=np.uint8)
+    dest.paste(Image.fromarray(arr, mode="RGB"))
 
 
 def colorbar_strip(
@@ -516,7 +673,7 @@ def colorbar_strip(
     matplotlib.use("Agg", force=True)
     from matplotlib import colormaps
 
-    bar_w = max(8, width // 4)
+    bar_w = 14
     pad_l = 2
     grad = np.linspace(1.0, 0.0, height, dtype=np.float64)[:, None]
     if diverging:
@@ -527,10 +684,12 @@ def colorbar_strip(
     strip = Image.new("RGB", (width, height), BG)
     strip.paste(Image.fromarray(rgb, mode="RGB"), (pad_l, 0))
     draw = ImageDraw.Draw(strip)
-    tx = pad_l + bar_w + 4
-    draw.text((tx, 0), _short_tick(vmax), font=fonts["tiny"], fill=INK, anchor="lt")
-    draw.text((tx, height // 2), unit, font=fonts["tiny"], fill=MUTED, anchor="lm")
-    draw.text((tx, height - 1), _short_tick(vmin), font=fonts["tiny"], fill=INK, anchor="lb")
+    draw.rectangle([pad_l, 0, pad_l + bar_w - 1, height - 1], outline=(200, 200, 200), width=1)
+    tx = pad_l + bar_w + 6
+    tick_font = fonts["tiny"]
+    draw.text((tx, 0), _short_tick(vmax), font=tick_font, fill=INK, anchor="lt")
+    draw.text((tx, height // 2), unit, font=tick_font, fill=MUTED, anchor="lm")
+    draw.text((tx, height - 1), _short_tick(vmin), font=tick_font, fill=INK, anchor="lb")
     return strip
 
 
@@ -546,19 +705,23 @@ def _short_tick(value: float) -> str:
     return f"{value:.3f}"
 
 
-
 def _mpl_setup() -> None:
     import matplotlib
 
     matplotlib.use("Agg", force=True)
     import matplotlib.pyplot as plt
+    from matplotlib import font_manager
 
+    plex = _plex_path_for_mpl(400)
+    if plex.is_file():
+        font_manager.fontManager.addfont(str(plex))
     plt.rcParams.update(
         {
-            "font.family": "DejaVu Sans",
+            "font.family": "IBM Plex Sans",
+            "font.sans-serif": ["IBM Plex Sans", "DejaVu Sans"],
             "font.size": 9,
-            "axes.titlesize": 10,
-            "axes.labelsize": 9,
+            "axes.titlesize": 9,
+            "axes.labelsize": 8,
             "xtick.labelsize": 8,
             "ytick.labelsize": 8,
             "legend.fontsize": 7,
@@ -566,32 +729,30 @@ def _mpl_setup() -> None:
             "axes.facecolor": "white",
             "savefig.facecolor": "white",
             "axes.edgecolor": "#222222",
-            "text.color": "#161616",
-            "axes.labelcolor": "#161616",
-            "xtick.color": "#161616",
-            "ytick.color": "#161616",
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "text.color": "#111111",
+            "axes.labelcolor": "#111111",
+            "xtick.color": "#111111",
+            "ytick.color": "#111111",
+            "mathtext.default": "regular",
         }
     )
 
 
-def render_curve_stack(
-    width: int,
-    height: int,
-    panels: list[dict],
-) -> Image.Image:
-    """Three stacked measured-point + fitted-curve plots, fixed size."""
+def render_curve_stack(width: int, height: int, panels: list[dict]) -> Image.Image:
+    """Three stacked measured-point + fitted-curve plots, typography only."""
     _mpl_setup()
     import matplotlib.pyplot as plt
 
     dpi = 100
-    fig_w = width / dpi
-    fig_h = height / dpi
-    fig, axes = plt.subplots(3, 1, figsize=(fig_w, fig_h), dpi=dpi)
-    fig.subplots_adjust(left=0.18, right=0.97, top=0.96, bottom=0.08, hspace=0.45)
+    fig, axes = plt.subplots(len(panels), 1, figsize=(width / dpi, height / dpi), dpi=dpi)
+    if len(panels) == 1:
+        axes = [axes]
+    fig.subplots_adjust(left=0.16, right=0.97, top=0.94, bottom=0.10, hspace=0.55)
     for ax, panel in zip(axes, panels):
         color = panel["color"]
-        title = panel["title"]
-        ax.set_title(title, loc="left", pad=2)
+        ax.set_title(panel["title"], loc="left", pad=6, fontsize=9)
         if panel.get("x_design") is not None and panel.get("y_design") is not None:
             ax.plot(
                 panel["x_design"],
@@ -611,18 +772,6 @@ def render_curve_stack(
                 label="fit",
                 zorder=3,
             )
-        ax.plot(
-            panel["x_meas"],
-            panel["y_meas"],
-            linestyle="none",
-            marker=panel.get("marker", "o"),
-            markersize=6,
-            markerfacecolor="white",
-            markeredgecolor=color,
-            markeredgewidth=1.6,
-            label=panel.get("meas_label", "measured"),
-            zorder=4,
-        )
         if panel.get("extra_lines"):
             for series in panel["extra_lines"]:
                 ax.plot(
@@ -634,6 +783,18 @@ def render_curve_stack(
                     label=series.get("label"),
                     zorder=3,
                 )
+        ax.plot(
+            panel["x_meas"],
+            panel["y_meas"],
+            linestyle="none",
+            marker=panel.get("marker", "o"),
+            markersize=6,
+            markerfacecolor="white",
+            markeredgecolor=color,
+            markeredgewidth=1.1,
+            label=panel.get("meas_label", "measured"),
+            zorder=4,
+        )
         if panel.get("extra_series"):
             for series in panel["extra_series"]:
                 ax.plot(
@@ -644,7 +805,7 @@ def render_curve_stack(
                     markersize=6,
                     markerfacecolor="white",
                     markeredgecolor=series.get("color", color),
-                    markeredgewidth=1.4,
+                    markeredgewidth=1.1,
                     label=series.get("label"),
                     zorder=4,
                 )
@@ -662,20 +823,18 @@ def render_curve_stack(
         ax.set_xlim(panel["xlim"])
         ax.set_ylim(panel["ylim"])
         ax.set_ylabel(panel.get("ylabel", ""))
-        ax.grid(True, color="#e6e6e6", linewidth=0.6)
         if panel is panels[-1]:
             ax.set_xlabel(panel.get("xlabel", ""))
         if panel.get("xscale"):
             ax.set_xscale(panel["xscale"])
         handles, labels = ax.get_legend_handles_labels()
         if handles:
-            ax.legend(loc="best", frameon=False, borderpad=0.2)
+            ax.legend(handles, labels, loc="best", frameon=False, fontsize=6, borderpad=0.2, handletextpad=0.3)
     fig.canvas.draw()
     buf = np.asarray(fig.canvas.buffer_rgba())[:, :, :3]
     plt.close(fig)
     im = Image.fromarray(buf, mode="RGB")
     if im.size != (width, height):
-        # Should already match; fall back to a box resize of the plot only.
         canvas = Image.new("RGB", (width, height), BG)
         canvas.paste(im, (0, 0))
         return canvas.crop((0, 0, width, height))
@@ -688,16 +847,11 @@ def paste_labeled_slice(
     box: tuple[int, int, int, int],
     label: str,
     fonts: dict[str, ImageFont.FreeTypeFont],
-    voxels: dict[str, dict] | None,
+    roi_masks: dict[str, np.ndarray] | None,
     colorbar: tuple | None = None,
-    draw_inset: bool = False,
     mask: np.ndarray | None = None,
 ) -> None:
-    """Place a nearest-neighbour slice with a colorbar only as tall as the image.
-
-    ``colorbar`` is (vmin, vmax, unit, diverging, cmap_name), drawn at the
-    final image height so tick labels are not scaled.
-    """
+    """Nearest-neighbour slice, full-slice ROI outlines, colorbar as tall as the image."""
     x0, y0, x1, y1 = box
     draw = ImageDraw.Draw(dest)
     cap_h = _line_step(fonts["small"])
@@ -709,114 +863,37 @@ def paste_labeled_slice(
         return
     ny, nx = rgb.shape[:2]
     cb_w = 58 if colorbar is not None else 0
-    gap = 4 if colorbar is not None else 0
+    gap = 6 if colorbar is not None else 0
     scale = min((img_box_w - cb_w - gap) / nx, img_box_h / ny)
     w = max(1, int(round(nx * scale)))
     h = max(1, int(round(ny * scale)))
+    scale = w / nx
     im = Image.fromarray(rgb, mode="RGB").resize((w, h), Image.Resampling.NEAREST)
     group_w = w + gap + cb_w
     ox = x0 + max(0, (img_box_w - group_w) // 2)
     oy = img_top + max(0, (img_box_h - h) // 2)
     dest.paste(im, (ox, oy))
-    if voxels is not None:
-        draw_markers(dest, voxels, scale, ox, oy)
+    if roi_masks is not None:
+        overlay_rois(dest, roi_masks, scale, ox, oy)
     if colorbar is not None:
         vmin, vmax, unit, diverging, cmap_name = colorbar
         cb = colorbar_strip(h, cb_w, vmin, vmax, cmap_name, fonts, unit, diverging=diverging)
         dest.paste(cb, (ox + w + gap, oy))
-    if draw_inset and voxels is not None and mask is not None:
-        inset = min(max(96, w // 3), w - 8, h - 8)
-        if inset >= 72:
-            ix0 = ox + 4
-            iy0 = oy + h - inset - 4
-            draw_zoom_inset(dest, rgb, voxels, mask, fonts, (ix0, iy0, ix0 + inset, iy0 + inset))
 
 
-def compose_canvas(
-    fonts: dict[str, ImageFont.FreeTypeFont],
-    title: str,
-    caption: str,
-    footer: str,
-    left: Image.Image,
-    right: Image.Image,
-) -> Image.Image:
-    canvas = Image.new("RGB", (CANVAS_W, CANVAS_H), BG)
-    draw = ImageDraw.Draw(canvas)
-    content_w = CANVAS_W - 2 * MARGIN_X
-    y = MARGIN_Y
-    title_lines = _wrap(title, fonts["title"], content_w)
-    for line in title_lines:
-        draw.text((MARGIN_X, y), line, font=fonts["title"], fill=INK, anchor="lt")
-        y += _line_step(fonts["title"])
-    y += 2
-    cap_lines = _wrap(caption, fonts["caption"], content_w)
-    for line in cap_lines:
-        draw.text((MARGIN_X, y), line, font=fonts["caption"], fill=INK, anchor="lt")
-        y += _line_step(fonts["caption"])
-    y += 6
-    draw.line([(MARGIN_X, y), (CANVAS_W - MARGIN_X, y)], fill=RULE, width=1)
-    y += 8
-    # Footer reserved at the bottom.
-    footer_lines = _wrap(footer, fonts["footer"], content_w)
-    footer_h = _line_step(fonts["footer"]) * len(footer_lines) + 8
-    body_bottom = CANVAS_H - MARGIN_Y - footer_h
-    body_h = body_bottom - y
-    # Left ~54%, right the rest, gap 16.
-    gap = 16
-    left_w = int(content_w * 0.54)
-    right_w = content_w - left_w - gap
-    # Both panels are pre-rendered to the exact body size.
-    if left.size != (left_w, body_h):
-        slot = Image.new("RGB", (left_w, body_h), BG)
-        slot.paste(left, (0, 0))
-        left = slot.crop((0, 0, left_w, body_h))
-    if right.size != (right_w, body_h):
-        slot = Image.new("RGB", (right_w, body_h), BG)
-        slot.paste(right, (0, 0))
-        right = slot.crop((0, 0, right_w, body_h))
-    canvas.paste(left, (MARGIN_X, y))
-    canvas.paste(right, (MARGIN_X + left_w + gap, y))
-    fy = body_bottom + 6
-    draw.line([(MARGIN_X, body_bottom), (CANVAS_W - MARGIN_X, body_bottom)], fill=RULE, width=1)
-    for line in footer_lines:
-        draw.text((MARGIN_X, fy), line, font=fonts["footer"], fill=MUTED, anchor="lt")
-        fy += _line_step(fonts["footer"])
-    return canvas
-
-
-def layout_sizes(fonts: dict[str, ImageFont.FreeTypeFont], title: str, caption: str, footer: str) -> tuple[int, int, int, int]:
-    """Return (left_w, right_w, body_h, body_y) for the shared layout."""
-    content_w = CANVAS_W - 2 * MARGIN_X
-    y = MARGIN_Y
-    y += _line_step(fonts["title"]) * len(_wrap(title, fonts["title"], content_w))
-    y += 2
-    y += _line_step(fonts["caption"]) * len(_wrap(caption, fonts["caption"], content_w))
-    y += 6 + 1 + 8
-    footer_lines = _wrap(footer, fonts["footer"], content_w)
-    footer_h = _line_step(fonts["footer"]) * len(footer_lines) + 8
-    body_bottom = CANVAS_H - MARGIN_Y - footer_h
-    body_h = body_bottom - y
-    gap = 16
-    left_w = int(content_w * 0.54)
-    right_w = content_w - left_w - gap
-    return left_w, right_w, body_h, y
-
-
-# Use a conservative header/footer reservation so every frame shares one body size
-# even if titles wrap to a different number of lines.
 def reserved_body(fonts: dict[str, ImageFont.FreeTypeFont]) -> tuple[int, int, int]:
+    """Shared body size: 1 title line, 4 caption lines, 1 running-footer line."""
     content_w = CANVAS_W - 2 * MARGIN_X
-    # Budget: 2 title lines, 3 caption lines, 3 footer lines.
     header_h = (
         MARGIN_Y
-        + _line_step(fonts["title"]) * 2
-        + 2
-        + _line_step(fonts["caption"]) * 3
-        + 6
+        + _line_step(fonts["title"])
+        + 8
+        + CAPTION_LEADING * 4
+        + 8
         + 1
         + 8
     )
-    footer_h = _line_step(fonts["footer"]) * 3 + 14 + MARGIN_Y
+    footer_h = 8 + 1 + 8 + _line_step(fonts["footer"]) + MARGIN_Y
     body_h = CANVAS_H - header_h - footer_h
     gap = 16
     left_w = int(content_w * 0.54)
@@ -824,8 +901,18 @@ def reserved_body(fonts: dict[str, ImageFont.FreeTypeFont]) -> tuple[int, int, i
     return left_w, right_w, body_h
 
 
+def _fit_panel(im: Image.Image, tw: int, th: int) -> Image.Image:
+    if im.size == (tw, th):
+        return im
+    out = Image.new("RGB", (tw, th), BG)
+    scale = min(tw / im.size[0], th / im.size[1])
+    nw, nh = max(1, int(round(im.size[0] * scale))), max(1, int(round(im.size[1] * scale)))
+    resized = im.resize((nw, nh), Image.Resampling.NEAREST)
+    out.paste(resized, ((tw - nw) // 2, (th - nh) // 2))
+    return out
 
-def compose_fixed(
+
+def compose_frame(
     fonts: dict[str, ImageFont.FreeTypeFont],
     title: str,
     caption: str,
@@ -843,28 +930,28 @@ def compose_fixed(
     for line in _wrap(title, fonts["title"], content_w)[:2]:
         draw.text((MARGIN_X, y), line, font=fonts["title"], fill=INK, anchor="lt")
         y += _line_step(fonts["title"])
-    # Keep the caption start on a fixed row (always after two title slots).
-    y = MARGIN_Y + _line_step(fonts["title"]) * 2 + 2
-    for line in _wrap(caption, fonts["caption"], content_w)[:3]:
+    y += 8
+    for line in _wrap(caption, fonts["caption"], content_w)[:6]:
+        if line == "":
+            y += 6
+            continue
         draw.text((MARGIN_X, y), line, font=fonts["caption"], fill=INK, anchor="lt")
-        y += _line_step(fonts["caption"])
-    y = MARGIN_Y + _line_step(fonts["title"]) * 2 + 2 + _line_step(fonts["caption"]) * 3 + 6
+        y += CAPTION_LEADING
+    y += 8
     draw.line([(MARGIN_X, y), (CANVAS_W - MARGIN_X, y)], fill=RULE, width=1)
     y += 8
-    if left.size != (left_w, body_h):
-        slot = Image.new("RGB", (left_w, body_h), BG)
-        slot.paste(left, (0, 0))
-        left = slot.crop((0, 0, left_w, body_h))
-    if right.size != (right_w, body_h):
-        slot = Image.new("RGB", (right_w, body_h), BG)
-        slot.paste(right, (0, 0))
-        right = slot.crop((0, 0, right_w, body_h))
-    canvas.paste(left, (MARGIN_X, y))
-    canvas.paste(right, (MARGIN_X + left_w + 16, y))
-    body_bottom = y + body_h
-    draw.line([(MARGIN_X, body_bottom), (CANVAS_W - MARGIN_X, body_bottom)], fill=RULE, width=1)
-    fy = body_bottom + 8
-    for line in _wrap(footer, fonts["footer"], content_w)[:3]:
+    footer_lines = _wrap(footer, fonts["footer"], content_w)
+    footer_h = 8 + 1 + 8 + _line_step(fonts["footer"]) * len(footer_lines) + MARGIN_Y
+    body_bottom = CANVAS_H - footer_h
+    actual_h = max(40, body_bottom - y)
+    left_f = _fit_panel(left, left_w, actual_h)
+    right_f = _fit_panel(right, right_w, actual_h)
+    canvas.paste(left_f, (MARGIN_X, y))
+    canvas.paste(right_f, (MARGIN_X + left_w + 16, y))
+    fy = y + actual_h
+    draw.line([(MARGIN_X, fy), (CANVAS_W - MARGIN_X, fy)], fill=RULE, width=1)
+    fy += 8
+    for line in footer_lines:
         draw.text((MARGIN_X, fy), line, font=fonts["footer"], fill=MUTED, anchor="lt")
         fy += _line_step(fonts["footer"])
     return canvas
@@ -881,32 +968,27 @@ def left_single(
     vmin: float,
     vmax: float,
     fonts: dict,
-    voxels: dict,
+    roi_masks: dict[str, np.ndarray],
     mask: np.ndarray,
     width: int,
     height: int,
     cmap: str = "viridis",
     diverging: bool = False,
-    inset: bool = True,
 ) -> Image.Image:
     panel = blank_panel(width, height)
     cb = (vmin, vmax, unit, diverging, "coolwarm" if diverging else cmap)
-    paste_labeled_slice(
-        panel, rgb, (0, 0, width, height), label, fonts, voxels, cb, draw_inset=inset, mask=mask
-    )
+    paste_labeled_slice(panel, rgb, (0, 0, width, height), label, fonts, roi_masks, cb, mask=mask)
     return panel
 
 
 def left_grid(
     items: list[tuple[np.ndarray, str, tuple[float, float], str, bool]],
     fonts: dict,
-    voxels: dict,
+    roi_masks: dict[str, np.ndarray],
     mask: np.ndarray,
     width: int,
     height: int,
-    inset_on: int = 0,
 ) -> Image.Image:
-    """items: (rgb or (arr,cmap,diverging), label, (vmin,vmax), unit, diverging) — we pass ready rgb."""
     panel = blank_panel(width, height)
     n = len(items)
     if n <= 3:
@@ -927,18 +1009,9 @@ def left_grid(
         y0 = r * (cell_h + gap)
         cb = (vmin, vmax, unit, diverging, "coolwarm" if diverging else "viridis")
         paste_labeled_slice(
-            panel,
-            rgb,
-            (x0, y0, x0 + cell_w, y0 + cell_h),
-            label,
-            fonts,
-            voxels,
-            cb,
-            draw_inset=(i == inset_on),
-            mask=mask,
+            panel, rgb, (x0, y0, x0 + cell_w, y0 + cell_h), label, fonts, roi_masks, cb, mask=mask
         )
     return panel
-
 
 
 def load_run(scratch: Path, official_metrics: Path, phantom) -> dict:
@@ -977,15 +1050,8 @@ def load_run(scratch: Path, official_metrics: Path, phantom) -> dict:
     if not np.allclose(t2_chk, fitted["T2"], equal_nan=True):
         raise SystemExit("Recomputed MESE T2 does not match fitted_maps.npz T2 from this run.")
 
-    s0 = np.zeros_like(fitted["T2"], dtype=np.float64)
-    te = np.asarray(contrasts["MESE_TE"], dtype=np.float64)
-    mese = contrasts["MESE"]
-    ys, xs = np.nonzero(mask > 0)
-    for y, x in zip(ys.tolist(), xs.tolist()):
-        _, s0_v = t2_s0_from_echoes(mese[y, x], te)
-        s0[y, x] = s0_v
-
-    voxels = choose_voxels(phantom.labels, mask)
+    roi_masks, roi_records = choose_rois(phantom.labels, mask)
+    roi_fits = fit_roi_mean_curves(contrasts, phantom, roi_masks, roi_records)
     angles, offsets = default_qmt_protocol()
     return {
         "official": official,
@@ -994,63 +1060,612 @@ def load_run(scratch: Path, official_metrics: Path, phantom) -> dict:
         "fitted": fitted,
         "mask": mask,
         "m0": m0,
-        "t2_s0": s0,
-        "voxels": voxels,
+        "roi_masks": roi_masks,
+        "roi_records": roi_records,
+        "roi_fits": roi_fits,
         "angles": angles,
         "offsets": offsets,
         "phantom": phantom,
     }
 
 
-def voxel_residuals(run: dict) -> dict[str, dict]:
-    fitted = run["fitted"]
+def roi_residuals(run: dict) -> dict[str, dict]:
+    """Residuals of the ROI-mean curves against the mean-curve fits. Geometry is not changed."""
     contrasts = run["contrasts"]
-    phantom = run["phantom"]
-    m0 = run["m0"]
-    out: dict[str, dict] = {}
     fa = np.asarray(contrasts["VFA_FA"], dtype=np.float64)
     tr = float(contrasts["VFA_TR"])
     te = np.asarray(contrasts["MESE_TE"], dtype=np.float64)
-    for name, loc in run["voxels"].items():
-        r, c = loc["row"], loc["col"]
-        t1 = float(fitted["T1"][r, c])
-        t2 = float(fitted["T2"][r, c])
-        vfa_meas = np.asarray(contrasts["VFA"][r, c], dtype=np.float64)
-        vfa_pred = spgr_curve(fa, tr, t1, float(m0[r, c]))
-        mese_meas = np.asarray(contrasts["MESE"][r, c], dtype=np.float64)
-        mese_pred = run["t2_s0"][r, c] * np.exp(-te / max(t2, 1e-6))
-        qmt_meas = np.asarray(contrasts["qMTdata"][r, c], dtype=np.float64)
-        r1f = 1.0 / max(t1, 1e-6)
-        qmt_pred = qmt_scaled_curve(
-            qmt_meas, float(fitted["qMT_F"][r, c]), float(fitted["qMT_kr"][r, c]), r1f, run["angles"], run["offsets"]
+    out: dict[str, dict] = {}
+    for name in TISSUE_ORDER:
+        item = run["roi_fits"][name]
+        fits = item["fits"]
+        meas_vfa = item["mean_curves"]["VFA"]
+        pred_vfa = spgr_curve(fa, tr, fits["T1"], fits["M0"])
+        meas_mese = item["mean_curves"]["MESE"]
+        pred_mese = fits["T2_S0"] * np.exp(-te / max(fits["T2"], 1e-6))
+        meas_qmt = item["mean_curves"]["qMTdata"]
+        pred_qmt = qmt_scaled_curve(
+            meas_qmt, fits["F"], fits["kr"], fits["R1f"], run["angles"], run["offsets"]
         )
+        rec = run["roi_records"][name]
         out[name] = {
-            "row": r,
-            "col": c,
-            "design": {
-                "T1": float(phantom.T1[r, c]),
-                "T2": float(phantom.T2[r, c]),
-                "F": float(phantom.F[r, c]),
-                "kr": float(phantom.kr[r, c]),
-            },
+            "center_row": rec["center_row"],
+            "center_col": rec["center_col"],
+            "voxel_count": rec["voxel_count"],
+            "design": item["design"],
             "fit": {
-                "T1": t1,
-                "T2": t2,
-                "M0": float(m0[r, c]),
-                "PD": float(fitted["PD"][r, c]),
-                "MTR": float(fitted["MTR"][r, c]),
-                "MTsat": float(fitted["MTsat"][r, c]),
-                "MTV": float(fitted["MTV"][r, c]),
-                "F": float(fitted["qMT_F"][r, c]),
-                "kr": float(fitted["qMT_kr"][r, c]),
+                "T1": fits["T1"],
+                "T2": fits["T2"],
+                "M0": fits["M0"],
+                "MTR": fits["MTR"],
+                "MTsat": fits["MTsat"],
+                "F": fits["F"],
+                "kr": fits["kr"],
             },
-            "vfa_rmse": float(np.sqrt(np.mean((vfa_meas - vfa_pred) ** 2))),
-            "mese_rmse": float(np.sqrt(np.mean((mese_meas - mese_pred) ** 2))),
-            "qmt_rmse": float(np.sqrt(np.mean((qmt_meas - qmt_pred) ** 2))),
+            "vfa_rmse": float(np.sqrt(np.mean((meas_vfa - pred_vfa) ** 2))),
+            "mese_rmse": float(np.sqrt(np.mean((meas_mese - pred_mese) ** 2))),
+            "qmt_rmse": float(np.sqrt(np.mean((meas_qmt - pred_qmt) ** 2))),
         }
     return out
 
 
+def roi_title(name: str, item: dict, extra: str) -> str:
+    r, c = item["center"]
+    n = item["voxel_count"]
+    return f"{name}  ROI mean  n = {n}  (row {r}, col {c})    {extra}"
+
+
+def vfa_stack(run: dict, width: int, height: int, show_model: bool, highlight_idx: int | None = None) -> Image.Image:
+    fa = np.asarray(run["contrasts"]["VFA_FA"], dtype=np.float64)
+    tr = float(run["contrasts"]["VFA_TR"])
+    fa_line = np.linspace(1.0, 40.0, 200)
+    values = []
+    built = []
+    for name in TISSUE_ORDER:
+        item = run["roi_fits"][name]
+        meas = item["mean_curves"]["VFA"]
+        model = spgr_curve(fa_line, tr, item["fits"]["T1"], item["fits"]["M0"])
+        design = spgr_curve(fa_line, tr, item["design"]["T1"], item["fits"]["M0"])
+        values.extend([meas, model, design])
+        built.append((name, item, meas, model, design))
+    ylim = curve_ylim(values)
+    panels = []
+    for name, item, meas, model, design in built:
+        panel = {
+            "title": roi_title(name, item, f"T1 fit {item['fits']['T1']:.3f} s"),
+            "color": TISSUE_COLOR_HEX[name],
+            "x_meas": fa,
+            "y_meas": meas,
+            "x_model": fa_line if show_model else None,
+            "y_model": model if show_model else None,
+            "x_design": fa_line if show_model else None,
+            "y_design": design if show_model else None,
+            "xlim": (0.0, 40.0),
+            "ylim": ylim,
+            "xlabel": "Flip angle (deg)",
+            "ylabel": "Signal",
+        }
+        if highlight_idx is not None:
+            panel["x_highlight"] = [fa[highlight_idx]]
+            panel["y_highlight"] = [meas[highlight_idx]]
+        panels.append(panel)
+    return render_curve_stack(width, height, panels)
+
+
+def mese_stack(run: dict, width: int, height: int, show_model: bool, highlight_idx: int | None = None) -> Image.Image:
+    te = np.asarray(run["contrasts"]["MESE_TE"], dtype=np.float64) * 1000.0
+    te_line = np.linspace(0.0, 90.0, 200)
+    values = []
+    built = []
+    for name in TISSUE_ORDER:
+        item = run["roi_fits"][name]
+        meas = item["mean_curves"]["MESE"]
+        t2 = item["fits"]["T2"]
+        s0 = item["fits"]["T2_S0"]
+        model = s0 * np.exp(-(te_line / 1000.0) / max(t2, 1e-6))
+        values.extend([meas, model])
+        built.append((name, item, meas, model, t2))
+    ylim = curve_ylim(values)
+    panels = []
+    for name, item, meas, model, t2 in built:
+        panel = {
+            "title": roi_title(name, item, f"T2 fit {t2*1000:.1f} ms"),
+            "color": TISSUE_COLOR_HEX[name],
+            "x_meas": te,
+            "y_meas": meas,
+            "x_model": te_line if show_model else None,
+            "y_model": model if show_model else None,
+            "xlim": (0.0, 90.0),
+            "ylim": ylim,
+            "xlabel": "Echo time (ms)",
+            "ylabel": "Signal",
+        }
+        if highlight_idx is not None:
+            panel["x_highlight"] = [te[highlight_idx]]
+            panel["y_highlight"] = [meas[highlight_idx]]
+        panels.append(panel)
+    return render_curve_stack(width, height, panels)
+
+
+def qmt_stack(run: dict, width: int, height: int) -> Image.Image:
+    angles = run["angles"]
+    offsets = run["offsets"]
+    markers = {142.0: "o", 426.0: "s", 1000.0: "^"}
+    unique_ang = [142.0, 426.0, 1000.0]
+    values = []
+    built = []
+    for name in TISSUE_ORDER:
+        item = run["roi_fits"][name]
+        meas = item["mean_curves"]["qMTdata"]
+        f = item["fits"]["F"]
+        kr = item["fits"]["kr"]
+        pred = qmt_scaled_curve(meas, f, kr, item["fits"]["R1f"], angles, offsets)
+        values.extend([meas, pred])
+        built.append((name, item, meas, pred, f, kr))
+    ylim = curve_ylim(values)
+    panels = []
+    for name, item, meas, pred, f, kr in built:
+        extra = []
+        extra_lines = []
+        x_meas = y_meas = meas_marker = None
+        x_model = y_model = None
+        first_line = True
+        for ang in unique_ang:
+            sel = np.isclose(angles, ang)
+            order = np.argsort(offsets[sel])
+            xo = offsets[sel][order]
+            yo_m = meas[sel][order]
+            yo_p = pred[sel][order]
+            if x_meas is None:
+                x_meas, y_meas = xo, yo_m
+                meas_marker = markers[ang]
+            else:
+                extra.append(
+                    {
+                        "x": xo,
+                        "y": yo_m,
+                        "marker": markers[ang],
+                        "color": TISSUE_COLOR_HEX[name],
+                        "label": f"{ang:.0f}°",
+                    }
+                )
+            if first_line:
+                x_model, y_model = xo, yo_p
+                first_line = False
+            else:
+                extra_lines.append(
+                    {
+                        "x": xo,
+                        "y": yo_p,
+                        "color": TISSUE_COLOR_HEX[name],
+                        "linewidth": 1.4,
+                        "label": None,
+                    }
+                )
+        panels.append(
+            {
+                "title": roi_title(
+                    name, item, f"F {f:.5f},  kr {kr:.2f} /s" if name == "CSF" else f"F {f:.4f},  kr {kr:.2f} /s"
+                ),
+                "color": TISSUE_COLOR_HEX[name],
+                "x_meas": x_meas,
+                "y_meas": y_meas,
+                "marker": meas_marker,
+                "x_model": x_model,
+                "y_model": y_model,
+                "extra_series": extra,
+                "extra_lines": extra_lines,
+                "xlim": (300.0, 25000.0),
+                "ylim": ylim,
+                "xscale": "log",
+                "xlabel": "MT offset (Hz)",
+                "ylabel": "Signal",
+                "meas_label": "142°",
+            }
+        )
+    return render_curve_stack(width, height, panels)
+
+
+def legend_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Image:
+    """Title-frame right panel: centers, voxel counts, and that the ROIs do not overlap."""
+    panel = blank_panel(width, height)
+    draw = ImageDraw.Draw(panel)
+    y = 8
+    draw.text((8, y), "Single-tissue ROIs", font=fonts["chip"], fill=INK, anchor="lt")
+    y += _line_step(fonts["chip"]) + 8
+    intro = "The three ROIs do not overlap."
+    for line in _wrap(intro, fonts["body"], width - 16):
+        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
+        y += _line_step(fonts["body"])
+    y += 10
+    for name in TISSUE_ORDER:
+        rec = run["roi_records"][name]
+        swatch = tuple(int(0.28 * c + 0.72 * 255) for c in TISSUE_COLOR[name])
+        draw.rectangle([8, y + 2, 22, y + 16], outline=TISSUE_COLOR[name], width=2, fill=swatch)
+        text = (
+            f"{name}:  n = {rec['voxel_count']}    "
+            f"center (row {rec['center_row']}, col {rec['center_col']})"
+        )
+        draw.text((30, y), text, font=fonts["table"], fill=TISSUE_COLOR[name], anchor="lt")
+        y += 24
+    return panel
+
+
+def metrics_panel(width: int, height: int, fonts: dict, run: dict) -> Image.Image:
+    panel = blank_panel(width, height)
+    draw = ImageDraw.Draw(panel)
+    rows = metrics_rows(run["official"]["stats"])
+    y = 8
+    draw.text((8, y), "Official whole-slice hero metrics (seed 42)", font=fonts["medium"], fill=INK, anchor="lt")
+    y += _line_step(fonts["medium"]) + 6
+    note = (
+        "MTsat R² is 0.9996 (JSON 0.999559), not 1.000. "
+        "White-matter F and kr R² stay undefined. These are whole-slice figures, not ROI averages."
+    )
+    for line in _wrap(note, fonts["body"], width - 16):
+        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
+        y += _line_step(fonts["body"])
+    y += 8
+    cols = ("Map", "nmae", "bias", "R²")
+    col_w = []
+    for i, col in enumerate(cols):
+        widest = fonts["table_b"].getlength(col)
+        for row in rows:
+            widest = max(widest, fonts["table"].getlength(row[i]))
+        col_w.append(int(widest) + 16)
+    xs = [8]
+    for w in col_w[:-1]:
+        xs.append(xs[-1] + w)
+    max_r2 = xs[-1] + col_w[-1]
+    if max_r2 > width - 8:
+        overflow = max_r2 - (width - 8)
+        xs = [max(4, x - int(overflow * x / max(xs[-1], 1))) for x in xs]
+    for x, col in zip(xs, cols):
+        draw.text((x, y), col, font=fonts["table_b"], fill=INK, anchor="lt")
+    y += _line_step(fonts["table_b"]) + 4
+    draw.line([(8, y), (width - 8, y)], fill=RULE, width=1)
+    y += 6
+    for row in rows:
+        for x, val in zip(xs, row):
+            draw.text((x, y), val, font=fonts["table"], fill=INK, anchor="lt")
+        y += _line_step(fonts["table"]) + 2
+    y += 12
+    draw.line([(8, y), (width - 8, y)], fill=RULE, width=1)
+    y += 10
+    draw.text((8, y), "ROI-mean curve fits (this seed-42 run)", font=fonts["medium"], fill=INK, anchor="lt")
+    y += _line_step(fonts["medium"]) + 6
+    note2 = (
+        "Closed-form T1, T2, MTR, MTsat and Sled–Pike qMT fitted to the mean signal of each ROI. "
+        "Not a replacement for the official whole-slice table above."
+    )
+    for line in _wrap(note2, fonts["body"], width - 16):
+        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
+        y += _line_step(fonts["body"])
+    y += 8
+    roi_header = ("Tissue", "n", "T1 (s)", "T2 (s)", "F", "kr (/s)")
+    roi_rows = [roi_header]
+    for name in TISSUE_ORDER:
+        item = run["roi_fits"][name]
+        fits = item["fits"]
+        f_txt = f"{fits['F']:.5f}" if name == "CSF" else f"{fits['F']:.4f}"
+        t2_txt = f"{fits['T2']:.3f}" if name != "WM" else f"{fits['T2']:.4f}"
+        if name == "GM":
+            t2_txt = f"{fits['T2']:.3f}"
+        roi_rows.append(
+            (
+                name,
+                str(item["voxel_count"]),
+                f"{fits['T1']:.3f}",
+                t2_txt,
+                f_txt,
+                f"{fits['kr']:.2f}",
+            )
+        )
+    col_x = [8, 80, 140, 230, 320, 420]
+    for i, row in enumerate(roi_rows):
+        font = fonts["table_b"] if i == 0 else fonts["table"]
+        for cx, val in zip(col_x, row):
+            draw.text((cx, y), val, font=font, fill=INK, anchor="lt")
+        y += 19
+        if i == 0:
+            draw.line([(8, y - 3), (width - 12, y - 3)], fill=RULE, width=1)
+            y += 2
+    y += 10
+    for line in _wrap(CSF_HONESTY, fonts["body"], width - 16):
+        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
+        y += _line_step(fonts["body"])
+    return panel
+
+
+def arr_rgb(arr: np.ndarray, mask: np.ndarray, window: list[float], diverging: bool = False) -> np.ndarray:
+    if diverging:
+        return colorize_error(arr, mask, max(abs(window[0]), abs(window[1])))
+    return colorize(arr, mask, window[0], window[1])
+
+
+def build_frames(
+    run: dict,
+    fonts: dict[str, ImageFont.FreeTypeFont],
+    windows: dict[str, list[float]],
+    left_w: int,
+    right_w: int,
+    body_h: int,
+) -> list[tuple[Image.Image, int, str]]:
+    fitted = run["fitted"]
+    contrasts = run["contrasts"]
+    mask = run["mask"]
+    phantom = run["phantom"]
+    roi_masks = run["roi_masks"]
+    frames: list[tuple[Image.Image, int, str]] = []
+
+    def pack(title, caption, footer, left, right, duration, key):
+        image = compose_frame(fonts, title, caption, footer, left, right, left_w, right_w, body_h)
+        frames.append((image, duration, key))
+
+    def single(arr, key, label, unit):
+        rgb = arr_rgb(arr, mask, windows[key])
+        return left_single(
+            rgb, label, unit, windows[key][0], windows[key][1], fonts, roi_masks, mask, left_w, body_h
+        )
+
+    def triple(est, ref, key, unit, title_prefix):
+        err = np.asarray(est, dtype=np.float64) - np.asarray(ref, dtype=np.float64)
+        items = [
+            (arr_rgb(ref, mask, windows[key]), f"{title_prefix} reference", windows[key], unit, False),
+            (arr_rgb(est, mask, windows[key]), f"{title_prefix} fit", windows[key], unit, False),
+            (arr_rgb(err, mask, windows[key + "_err"], diverging=True), f"{title_prefix} error", windows[key + "_err"], unit, True),
+        ]
+        return left_grid(items, fonts, roi_masks, mask, left_w, body_h)
+
+    vfa_points = vfa_stack(run, right_w, body_h, show_model=False)
+    vfa_model = vfa_stack(run, right_w, body_h, show_model=True)
+    vfa_by_fa = [vfa_stack(run, right_w, body_h, show_model=False, highlight_idx=i) for i in range(3)]
+    mese_points = mese_stack(run, right_w, body_h, show_model=False)
+    mese_model = mese_stack(run, right_w, body_h, show_model=True)
+    qmt_model = qmt_stack(run, right_w, body_h)
+    voxel_panel = legend_panel(right_w, body_h, fonts, run)
+
+    pack(
+        "Signal and model walkthrough",
+        "BrainWeb subject 04, mid-axial z = 182, seed 42. Educational digital phantom, not an in-vivo scan.\n"
+        "Measured points are the mean signal in three single-tissue ROIs (white matter, gray matter, and CSF). The ROIs do not overlap.",
+        FOOTER_RUNNING + "\n" + FOOTER_FULL,
+        single(phantom.PD, "PD_outline", "Proton density (phantom outline)", "PD"),
+        voxel_panel,
+        DUR_MAP_MS,
+        "title",
+    )
+
+    fa = [5, 20, 35]
+    vfa_items = []
+    for i, ang in enumerate(fa):
+        vfa_items.append(
+            (
+                arr_rgb(contrasts["VFA"][:, :, i], mask, windows["VFA"]),
+                f"VFA  {ang}°  (TR 15 ms)",
+                windows["VFA"],
+                "a.u.",
+                False,
+            )
+        )
+    pack(
+        "Variable flip-angle contrasts",
+        "Real VFA volumes at 5°, 20° and 35° (TR 15 ms) from this seed-42 run. One display window for the family. "
+        "The curves use the mean VFA signal in each ROI.",
+        FOOTER_RUNNING,
+        left_grid(vfa_items, fonts, roi_masks, mask, left_w, body_h),
+        vfa_by_fa[1],
+        DUR_GRID_MS,
+        "vfa_contrasts",
+    )
+
+    pack(
+        "VFA signal and Ernst / SPGR model",
+        "Measured points are the mean VFA signal in each ROI. The spoiled-GRE curve is the closed-form DESPOT1 fit of that mean curve. The dashed curve is the same M0 at the design T1.\n"
+        "Bright ventricles follow the design CSF T1 of 4.0 s, the opposite of T1-weighted anatomy.",
+        FOOTER_RUNNING,
+        single(fitted["T1"], "T1", "Fitted T1 (shown for context)", "s"),
+        vfa_model,
+        DUR_CURVE_MS,
+        "vfa_curves",
+    )
+
+    pack(
+        "Fitted T1 map",
+        "Closed-form DESPOT1 linear least squares on the whole-slice maps. Bright ventricles follow the design CSF T1 of 4.0 s. The curves are the ROI-mean VFA fits.",
+        FOOTER_RUNNING,
+        single(fitted["T1"], "T1", "Fitted T1", "s"),
+        vfa_model,
+        DUR_MAP_MS,
+        "t1_map",
+    )
+    pack(
+        "T1: reference, fit, and error",
+        "Design T1 | fitted T1 | fit minus design, on the same display window for the maps (error uses a symmetric window from the finished error array).",
+        FOOTER_RUNNING,
+        triple(fitted["T1"], phantom.T1, "T1", "s", "T1"),
+        vfa_model,
+        DUR_MAP_MS,
+        "t1_triple",
+    )
+
+    te_ms = [10, 20, 40, 80]
+    mese_items = []
+    for i, te in enumerate(te_ms):
+        mese_items.append(
+            (
+                arr_rgb(contrasts["MESE"][:, :, i], mask, windows["MESE"]),
+                f"MESE  TE {te} ms",
+                windows["MESE"],
+                "a.u.",
+                False,
+            )
+        )
+    pack(
+        "Multi-echo spin-echo contrasts",
+        "Real echoes at TE 10, 20, 40 and 80 ms from this seed-42 run. One display window for the family. The curves use the mean MESE signal in each ROI.",
+        FOOTER_RUNNING,
+        left_grid(mese_items, fonts, roi_masks, mask, left_w, body_h),
+        mese_points,
+        DUR_GRID_MS,
+        "mese_contrasts",
+    )
+
+    pack(
+        "MESE signal and mono-exponential model",
+        "Measured points are the mean echo signal in each ROI. The mono-exponential is the log-linear fit of that mean curve (S0 from the same fit).",
+        FOOTER_RUNNING,
+        single(fitted["T2"], "T2", "Fitted T2 (shown for context)", "s"),
+        mese_model,
+        DUR_CURVE_MS,
+        "t2_curves",
+    )
+
+    pack(
+        "Fitted T2 map",
+        "Closed-form log-linear fit on the whole-slice maps. Bright ventricles follow the design CSF T2 of about 0.33 s. The curves are the ROI-mean MESE fits.",
+        FOOTER_RUNNING,
+        single(fitted["T2"], "T2", "Fitted T2", "s"),
+        mese_model,
+        DUR_MAP_MS,
+        "t2_map",
+    )
+    pack(
+        "T2: reference, fit, and error",
+        "Design T2 | fitted T2 | fit minus design.",
+        FOOTER_RUNNING,
+        triple(fitted["T2"], phantom.T2, "T2", "s", "T2"),
+        mese_model,
+        DUR_MAP_MS,
+        "t2_triple",
+    )
+
+    mpm = []
+    for key, label in (("PDw", "PDw"), ("T1w", "T1w"), ("MTon", "MT on"), ("MToff", "MT off")):
+        mpm.append((arr_rgb(contrasts[key], mask, windows[key]), label, windows[key], "a.u.", False))
+    pack(
+        "MPM contrasts",
+        "Real PDw, T1w, MT-on and MT-off volumes from this run. MTR and MTsat on the maps are evaluated from these volumes. The ROIs mark the mean-signal regions used for the curves.",
+        FOOTER_RUNNING,
+        left_grid(mpm, fonts, roi_masks, mask, left_w, body_h),
+        voxel_panel,
+        DUR_GRID_MS,
+        "mpm_contrasts",
+    )
+    mt_maps = [
+        (arr_rgb(fitted["MTR"], mask, windows["MTR"]), "MTR", windows["MTR"], "%", False),
+        (arr_rgb(fitted["MTsat"], mask, windows["MTsat"]), "MTsat", windows["MTsat"], "%", False),
+    ]
+    pack(
+        "MTR and MTsat",
+        "MTR is a closed-form ratio. MTsat uses the Helms formula. Both maps are evaluated from the MPM volumes. ROI-mean MTR and MTsat are listed on the metrics frame.",
+        FOOTER_RUNNING,
+        left_grid(mt_maps, fonts, roi_masks, mask, left_w, body_h),
+        voxel_panel,
+        DUR_MAP_MS,
+        "mtr_mtsat",
+    )
+
+    pd_mtv = [
+        (arr_rgb(fitted["PD"], mask, windows["PD"]), "PD (CSF = 1)", windows["PD"], "PD", False),
+        (arr_rgb(fitted["MTV"], mask, windows["MTV"]), "MTV = 1 − PD", windows["MTV"], "MTV", False),
+    ]
+    pack(
+        "PD and MTV",
+        "CSF-calibrated PD and MTV = 1 − PD. This is the simplified Mezer step with a shared CSF median, not the spline pipeline.",
+        FOOTER_RUNNING,
+        left_grid(pd_mtv, fonts, roi_masks, mask, left_w, body_h),
+        voxel_panel,
+        DUR_MAP_MS,
+        "pd_mtv",
+    )
+
+    pack(
+        "qMT preparations and Sled–Pike RP model",
+        "Fifteen measured points are the mean qMT signal in each ROI. The Sled–Pike RP curve is fitted to that mean curve, with R1r fixed equal to the VFA R1f of the same ROI. Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset.\n"
+        + CSF_HONESTY,
+        FOOTER_RUNNING,
+        left_grid(
+            [
+                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "Fitted F (context)", windows["qMT_F"], "F", False),
+                (arr_rgb(fitted["qMT_kr"], mask, windows["qMT_kr"]), "Fitted kr (context)", windows["qMT_kr"], "/s", False),
+            ],
+            fonts,
+            roi_masks,
+            mask,
+            left_w,
+            body_h,
+        ),
+        qmt_model,
+        DUR_QMT_CURVE_MS,
+        "qmt_curves",
+    )
+
+    pack(
+        "Fitted qMT maps",
+        "F and kr from the voxel-wise Sled–Pike RP fit (qmt-step 1, R1f from VFA, CSF not clamped). The curves are the ROI-mean qMT fits.\n"
+        + CSF_HONESTY,
+        FOOTER_RUNNING,
+        left_grid(
+            [
+                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "Fitted F", windows["qMT_F"], "F", False),
+                (arr_rgb(fitted["qMT_kr"], mask, windows["qMT_kr"]), "Fitted kr", windows["qMT_kr"], "/s", False),
+            ],
+            fonts,
+            roi_masks,
+            mask,
+            left_w,
+            body_h,
+        ),
+        qmt_model,
+        DUR_MAP_MS,
+        "qmt_maps",
+    )
+    pack(
+        "qMT: reference, fit, and error",
+        "Design F and kr | fitted maps | fit minus design. White-matter kr on the whole-slice maps keeps a small bias from fixing R1r equal to the VFA R1f (about +0.56 /s).\n"
+        + CSF_HONESTY,
+        FOOTER_RUNNING,
+        left_grid(
+            [
+                (arr_rgb(phantom.F, mask, windows["qMT_F"]), "F reference", windows["qMT_F"], "F", False),
+                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "F fit", windows["qMT_F"], "F", False),
+                (arr_rgb(fitted["qMT_F"] - phantom.F, mask, windows["F_err"], diverging=True), "F error", windows["F_err"], "F", True),
+                (arr_rgb(fitted["qMT_kr"] - phantom.kr, mask, windows["kr_err"], diverging=True), "kr error", windows["kr_err"], "/s", True),
+            ],
+            fonts,
+            roi_masks,
+            mask,
+            left_w,
+            body_h,
+        ),
+        qmt_model,
+        DUR_MAP_MS,
+        "qmt_triple",
+    )
+    pack(
+        "Internal-consistency metrics (seed 42)",
+        "The upper table is the official whole-slice hero summary (seed 42). MTsat R² is 0.9996 (JSON 0.999559), not 1.000. White-matter F and kr R² stay undefined. The lower table is the ROI-mean curve fits from this same run; it does not replace the official table.\n"
+        + CSF_HONESTY,
+        FOOTER_RUNNING + "\n" + FOOTER_FULL,
+        left_grid(
+            [
+                (arr_rgb(fitted["T1"], mask, windows["T1"]), "T1", windows["T1"], "s", False),
+                (arr_rgb(fitted["T2"], mask, windows["T2"]), "T2", windows["T2"], "s", False),
+                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "F", windows["qMT_F"], "F", False),
+                (arr_rgb(fitted["MTV"], mask, windows["MTV"]), "MTV", windows["MTV"], "MTV", False),
+            ],
+            fonts,
+            roi_masks,
+            mask,
+            left_w,
+            body_h,
+        ),
+        metrics_panel(right_w, body_h, fonts, run),
+        DUR_METRICS_MS,
+        "metrics",
+    )
+    return frames
 def display_windows(run: dict) -> dict[str, list[float]]:
     fitted = run["fitted"]
     contrasts = run["contrasts"]
@@ -1096,556 +1711,6 @@ def curve_ylim(values: list[np.ndarray], pad: float = 0.12) -> tuple[float, floa
     lo = min(0.0, lo - pad * span)
     hi = hi + pad * span
     return lo, hi
-
-
-
-def vfa_stack(run: dict, width: int, height: int, show_model: bool, highlight_idx: int | None = None) -> Image.Image:
-    contrasts = run["contrasts"]
-    fitted = run["fitted"]
-    fa = np.asarray(contrasts["VFA_FA"], dtype=np.float64)
-    tr = float(contrasts["VFA_TR"])
-    fa_line = np.linspace(1.0, 40.0, 200)
-    values = []
-    built = []
-    for name in TISSUE_ORDER:
-        loc = run["voxels"][name]
-        r, c = loc["row"], loc["col"]
-        meas = np.asarray(contrasts["VFA"][r, c], dtype=np.float64)
-        model = spgr_curve(fa_line, tr, float(fitted["T1"][r, c]), float(run["m0"][r, c]))
-        design = spgr_curve(fa_line, tr, float(run["phantom"].T1[r, c]), float(run["m0"][r, c]))
-        values.extend([meas, model, design])
-        built.append((name, r, c, meas, model, design))
-    ylim = curve_ylim(values)
-    panels = []
-    for name, r, c, meas, model, design in built:
-        panel = {
-            "title": f"{name}  (row {r}, col {c})  T1 fit {float(run['fitted']['T1'][r, c]):.3f} s",
-            "color": TISSUE_COLOR_HEX[name],
-            "x_meas": fa,
-            "y_meas": meas,
-            "x_model": fa_line if show_model else None,
-            "y_model": model if show_model else None,
-            "x_design": fa_line if show_model else None,
-            "y_design": design if show_model else None,
-            "xlim": (0.0, 40.0),
-            "ylim": ylim,
-            "xlabel": "Flip angle (deg)",
-            "ylabel": "Signal",
-        }
-        if highlight_idx is not None:
-            panel["x_highlight"] = [fa[highlight_idx]]
-            panel["y_highlight"] = [meas[highlight_idx]]
-        panels.append(panel)
-    return render_curve_stack(width, height, panels)
-
-
-def mese_stack(run: dict, width: int, height: int, show_model: bool, highlight_idx: int | None = None) -> Image.Image:
-    contrasts = run["contrasts"]
-    fitted = run["fitted"]
-    te = np.asarray(contrasts["MESE_TE"], dtype=np.float64) * 1000.0
-    te_line = np.linspace(0.0, 90.0, 200)
-    values = []
-    built = []
-    for name in TISSUE_ORDER:
-        loc = run["voxels"][name]
-        r, c = loc["row"], loc["col"]
-        meas = np.asarray(contrasts["MESE"][r, c], dtype=np.float64)
-        t2 = float(fitted["T2"][r, c])
-        s0 = float(run["t2_s0"][r, c])
-        model = s0 * np.exp(-(te_line / 1000.0) / max(t2, 1e-6))
-        values.extend([meas, model])
-        built.append((name, r, c, meas, model, t2))
-    ylim = curve_ylim(values)
-    panels = []
-    for name, r, c, meas, model, t2 in built:
-        panel = {
-            "title": f"{name}  (row {r}, col {c})  T2 fit {t2*1000:.1f} ms",
-            "color": TISSUE_COLOR_HEX[name],
-            "x_meas": te,
-            "y_meas": meas,
-            "x_model": te_line if show_model else None,
-            "y_model": model if show_model else None,
-            "xlim": (0.0, 90.0),
-            "ylim": ylim,
-            "xlabel": "Echo time (ms)",
-            "ylabel": "Signal",
-        }
-        if highlight_idx is not None:
-            panel["x_highlight"] = [te[highlight_idx]]
-            panel["y_highlight"] = [meas[highlight_idx]]
-        panels.append(panel)
-    return render_curve_stack(width, height, panels)
-
-
-def qmt_stack(run: dict, width: int, height: int) -> Image.Image:
-    contrasts = run["contrasts"]
-    fitted = run["fitted"]
-    angles = run["angles"]
-    offsets = run["offsets"]
-    markers = {142.0: "o", 426.0: "s", 1000.0: "^"}
-    unique_ang = [142.0, 426.0, 1000.0]
-    values = []
-    built = []
-    for name in TISSUE_ORDER:
-        loc = run["voxels"][name]
-        r, c = loc["row"], loc["col"]
-        meas = np.asarray(contrasts["qMTdata"][r, c], dtype=np.float64)
-        t1 = float(fitted["T1"][r, c])
-        r1f = 1.0 / max(t1, 1e-6)
-        f = float(fitted["qMT_F"][r, c])
-        kr = float(fitted["qMT_kr"][r, c])
-        pred = qmt_scaled_curve(meas, f, kr, r1f, angles, offsets)
-        values.extend([meas, pred])
-        built.append((name, r, c, meas, pred, f, kr))
-    ylim = curve_ylim(values)
-    panels = []
-    for name, r, c, meas, pred, f, kr in built:
-        extra = []
-        extra_lines = []
-        x_meas = y_meas = meas_marker = None
-        x_model = y_model = None
-        first_line = True
-        for ang in unique_ang:
-            sel = np.isclose(angles, ang)
-            order = np.argsort(offsets[sel])
-            xo = offsets[sel][order]
-            yo_m = meas[sel][order]
-            yo_p = pred[sel][order]
-            if x_meas is None:
-                x_meas, y_meas = xo, yo_m
-                meas_marker = markers[ang]
-            else:
-                extra.append(
-                    {
-                        "x": xo,
-                        "y": yo_m,
-                        "marker": markers[ang],
-                        "color": TISSUE_COLOR_HEX[name],
-                        "label": f"{ang:.0f}°",
-                    }
-                )
-            if first_line:
-                x_model, y_model = xo, yo_p
-                first_line = False
-            else:
-                extra_lines.append(
-                    {
-                        "x": xo,
-                        "y": yo_p,
-                        "color": TISSUE_COLOR_HEX[name],
-                        "linewidth": 1.4,
-                        "label": None,
-                    }
-                )
-        # Label the first measured series with its flip angle as well.
-        panel = {
-            "title": f"{name}  (row {r}, col {c})  F fit {f:.4f},  kr fit {kr:.2f} s⁻¹",
-            "color": TISSUE_COLOR_HEX[name],
-            "x_meas": x_meas,
-            "y_meas": y_meas,
-            "marker": meas_marker,
-            "x_model": x_model,
-            "y_model": y_model,
-            "extra_series": extra,
-            "extra_lines": extra_lines,
-            "xlim": (300.0, 25000.0),
-            "ylim": ylim,
-            "xscale": "log",
-            "xlabel": "MT offset (Hz)",
-            "ylabel": "Signal",
-        }
-        panel["meas_label"] = "142°"
-        panel["extra_series"] = extra
-        panels.append(panel)
-    return render_curve_stack(width, height, panels)
-
-
-def text_panel(
-    width: int,
-    height: int,
-    fonts: dict[str, ImageFont.FreeTypeFont],
-    lines: list[tuple[str, str, tuple[int, int, int]]],
-) -> Image.Image:
-    panel = blank_panel(width, height)
-    draw = ImageDraw.Draw(panel)
-    y = 8
-    for style, text, color in lines:
-        font = fonts[style]
-        for line in _wrap(text, font, width - 16):
-            draw.text((8, y), line, font=font, fill=color, anchor="lt")
-            y += _line_step(font)
-        y += 6
-    return panel
-
-
-def metrics_panel(width: int, height: int, fonts: dict, stats: dict) -> Image.Image:
-    panel = blank_panel(width, height)
-    draw = ImageDraw.Draw(panel)
-    rows = metrics_rows(stats)
-    title = "Seed-42 metrics (same rounding as the public README)"
-    y = 8
-    draw.text((8, y), title, font=fonts["chip"], fill=INK, anchor="lt")
-    y += _line_step(fonts["chip"]) + 8
-    note = (
-        "MTsat R² is 0.9996 from JSON 0.999559, not 1.000. "
-        "WM F and kr R² stay undefined. Internal consistency on this digital phantom."
-    )
-    for line in _wrap(note, fonts["body"], width - 16):
-        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
-        y += _line_step(fonts["body"])
-    y += 10
-    cols = ("Map", "nmae", "bias", "R²")
-    col_w = []
-    for i, col in enumerate(cols):
-        widest = fonts["table_b"].getlength(col)
-        for row in rows:
-            widest = max(widest, fonts["table"].getlength(row[i]))
-        col_w.append(int(widest) + 16)
-    xs = [8]
-    for w in col_w[:-1]:
-        xs.append(xs[-1] + w)
-    # Keep the last column inside the panel.
-    max_r2 = xs[-1] + col_w[-1]
-    if max_r2 > width - 8:
-        overflow = max_r2 - (width - 8)
-        # Tightens gaps slightly if needed.
-        xs = [max(4, x - int(overflow * x / max(xs[-1], 1))) for x in xs]
-    for x, col in zip(xs, cols):
-        draw.text((x, y), col, font=fonts["table_b"], fill=INK, anchor="lt")
-    y += _line_step(fonts["table_b"]) + 4
-    draw.line([(8, y), (width - 8, y)], fill=RULE, width=1)
-    y += 6
-    for row in rows:
-        for x, val in zip(xs, row):
-            draw.text((x, y), val, font=fonts["table"], fill=INK, anchor="lt")
-        y += _line_step(fonts["table"]) + 2
-    y += 10
-    extra = (
-        "Closed-form maps (T1, T2, MTR, MTsat, PD, MTV) have no stepwise iterates. "
-        "qMT curves use the Sled–Pike RP model at the fitted F and kr; residual traces "
-        "were not recorded for this demo."
-    )
-    for line in _wrap(extra, fonts["body"], width - 16):
-        draw.text((8, y), line, font=fonts["body"], fill=MUTED, anchor="lt")
-        y += _line_step(fonts["body"])
-    return panel
-
-
-
-def arr_rgb(arr: np.ndarray, mask: np.ndarray, window: list[float], diverging: bool = False) -> np.ndarray:
-    if diverging:
-        return colorize_error(arr, mask, max(abs(window[0]), abs(window[1])))
-    return colorize(arr, mask, window[0], window[1])
-
-
-def build_frames(
-    run: dict,
-    fonts: dict[str, ImageFont.FreeTypeFont],
-    windows: dict[str, list[float]],
-    left_w: int,
-    right_w: int,
-    body_h: int,
-) -> list[tuple[Image.Image, int, str]]:
-    fitted = run["fitted"]
-    contrasts = run["contrasts"]
-    mask = run["mask"]
-    phantom = run["phantom"]
-    voxels = run["voxels"]
-    frames: list[tuple[Image.Image, int, str]] = []
-
-    def pack(title, caption, footer, left, right, duration, key):
-        image = compose_fixed(fonts, title, caption, footer, left, right, left_w, right_w, body_h)
-        frames.append((image, duration, key))
-
-    def single(arr, key, label, unit, inset=True):
-        rgb = arr_rgb(arr, mask, windows[key])
-        return left_single(rgb, label, unit, windows[key][0], windows[key][1], fonts, voxels, mask, left_w, body_h, inset=inset)
-
-    def triple(est, ref, key, unit, title_prefix):
-        err = np.asarray(est, dtype=np.float64) - np.asarray(ref, dtype=np.float64)
-        items = [
-            (arr_rgb(ref, mask, windows[key]), f"{title_prefix} reference", windows[key], unit, False),
-            (arr_rgb(est, mask, windows[key]), f"{title_prefix} fit", windows[key], unit, False),
-            (arr_rgb(err, mask, windows[key + "_err"], diverging=True), f"{title_prefix} error", windows[key + "_err"], unit, True),
-        ]
-        return left_grid(items, fonts, voxels, mask, left_w, body_h, inset_on=-1)
-
-    # Shared right-side curve panels (fixed axes within a family).
-    vfa_points = vfa_stack(run, right_w, body_h, show_model=False)
-    vfa_model = vfa_stack(run, right_w, body_h, show_model=True)
-    vfa_by_fa = [vfa_stack(run, right_w, body_h, show_model=False, highlight_idx=i) for i in range(3)]
-    mese_points = mese_stack(run, right_w, body_h, show_model=False)
-    mese_model = mese_stack(run, right_w, body_h, show_model=True)
-    qmt_model = qmt_stack(run, right_w, body_h)
-    voxel_lines = [
-        ("chip", "Centroid voxels", INK),
-        ("body", "Each tissue uses the masked voxel closest to that tissue's centroid on this slice.", MUTED),
-    ]
-    for name in TISSUE_ORDER:
-        loc = voxels[name]
-        voxel_lines.append(
-            (
-                "body",
-                f"{name}: row {loc['row']}, col {loc['col']}",
-                TISSUE_COLOR[name],
-            )
-        )
-    voxel_panel = text_panel(right_w, body_h, fonts, voxel_lines)
-
-    # 1. Title / PD outline
-    pack(
-        "Signal and model walkthrough",
-        "BrainWeb subject 04, mid-axial z = 182, seed 42. Educational digital phantom, not an in-vivo scan.",
-        FOOTER_COMMON,
-        single(phantom.PD, "PD_outline", "Proton density (phantom outline)", "PD", inset=True),
-        voxel_panel,
-        DUR_MAP_MS,
-        "title",
-    )
-
-    # 2. VFA contrasts, one window for all three flip angles
-    fa = [5, 20, 35]
-    vfa_items = []
-    for i, ang in enumerate(fa):
-        vfa_items.append(
-            (
-                arr_rgb(contrasts["VFA"][:, :, i], mask, windows["VFA"]),
-                f"VFA  {ang}°  (TR 15 ms)",
-                windows["VFA"],
-                "a.u.",
-                False,
-            )
-        )
-    pack(
-        "Variable flip-angle contrasts",
-        "Real VFA volumes at 5°, 20° and 35° (TR 15 ms) from this seed-42 run. One display window for the family.",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        left_grid(vfa_items, fonts, voxels, mask, left_w, body_h, inset_on=-1),
-        vfa_by_fa[1],
-        DUR_GRID_MS,
-        "vfa_contrasts",
-    )
-
-    # 3. VFA curves
-    pack(
-        "VFA signal and Ernst / SPGR model",
-        "Measured points versus flip angle, and the spoiled-GRE curve at the fitted T1 and M0 from the closed-form DESPOT1 step. The dashed curve is the same M0 at the design T1, labeled design, not fit.",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        single(fitted["T1"], "T1", "Fitted T1 (shown for context)", "s"),
-        vfa_model,
-        DUR_CURVE_MS,
-        "vfa_curves",
-    )
-
-    # 4. T1 map
-    pack(
-        "Fitted T1 map",
-        "Closed-form DESPOT1 linear least squares. There is no stepwise iterate to play. Bright ventricles follow the design CSF T1 of 4.0 s.",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        single(fitted["T1"], "T1", "Fitted T1", "s"),
-        vfa_model,
-        DUR_MAP_MS,
-        "t1_map",
-    )
-    pack(
-        "T1: reference, fit, and error",
-        "Design T1 | fitted T1 | fit minus design, on the same display window for the maps (error uses a symmetric window from the finished error array).",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        triple(fitted["T1"], phantom.T1, "T1", "s", "T1"),
-        vfa_model,
-        DUR_MAP_MS,
-        "t1_triple",
-    )
-
-    # 5. MESE contrasts
-    te_ms = [10, 20, 40, 80]
-    mese_items = []
-    for i, te in enumerate(te_ms):
-        mese_items.append(
-            (
-                arr_rgb(contrasts["MESE"][:, :, i], mask, windows["MESE"]),
-                f"MESE  TE {te} ms",
-                windows["MESE"],
-                "a.u.",
-                False,
-            )
-        )
-    pack(
-        "Multi-echo spin-echo contrasts",
-        "Real echoes at TE 10, 20, 40 and 80 ms from this seed-42 run. One display window for the family.",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        left_grid(mese_items, fonts, voxels, mask, left_w, body_h, inset_on=-1),
-        mese_points,
-        DUR_GRID_MS,
-        "mese_contrasts",
-    )
-
-    # 6. T2 curves
-    pack(
-        "MESE signal and mono-exponential model",
-        "Measured echo points and the mono-exponential at the fitted T2 (S0 from the same log-linear fit).",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        single(fitted["T2"], "T2", "Fitted T2 (shown for context)", "s"),
-        mese_model,
-        DUR_CURVE_MS,
-        "t2_curves",
-    )
-
-    # 7. T2 map
-    pack(
-        "Fitted T2 map",
-        "Closed-form log-linear fit. There is no stepwise iterate to play. Bright ventricles follow the design CSF T2 of about 0.33 s.",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        single(fitted["T2"], "T2", "Fitted T2", "s"),
-        mese_model,
-        DUR_MAP_MS,
-        "t2_map",
-    )
-    pack(
-        "T2: reference, fit, and error",
-        "Design T2 | fitted T2 | fit minus design.",
-        FOOTER_COMMON + " " + FOOTER_T1T2,
-        triple(fitted["T2"], phantom.T2, "T2", "s", "T2"),
-        mese_model,
-        DUR_MAP_MS,
-        "t2_triple",
-    )
-
-    # 8. MPM contrasts and closed-form MT
-    mpm = []
-    for key, label in (("PDw", "PDw"), ("T1w", "T1w"), ("MTon", "MT on"), ("MToff", "MT off")):
-        mpm.append((arr_rgb(contrasts[key], mask, windows[key]), label, windows[key], "a.u.", False))
-    pack(
-        "MPM contrasts",
-        "Real PDw, T1w, MT-on and MT-off volumes from this run. MTR and MTsat are evaluated from these volumes; there is no iterative intermediate.",
-        FOOTER_COMMON,
-        left_grid(mpm, fonts, voxels, mask, left_w, body_h, inset_on=-1),
-        voxel_panel,
-        DUR_GRID_MS,
-        "mpm_contrasts",
-    )
-    mt_maps = [
-        (arr_rgb(fitted["MTR"], mask, windows["MTR"]), "MTR", windows["MTR"], "%", False),
-        (arr_rgb(fitted["MTsat"], mask, windows["MTsat"]), "MTsat", windows["MTsat"], "%", False),
-    ]
-    pack(
-        "MTR and MTsat",
-        "MTR is a closed-form ratio. MTsat uses the Helms formula. Both are evaluated from the MPM volumes; there is no iterative intermediate.",
-        FOOTER_COMMON,
-        left_grid(mt_maps, fonts, voxels, mask, left_w, body_h, inset_on=0),
-        voxel_panel,
-        DUR_MAP_MS,
-        "mtr_mtsat",
-    )
-
-    # 9. PD and MTV
-    pd_mtv = [
-        (arr_rgb(fitted["PD"], mask, windows["PD"]), "PD (CSF = 1)", windows["PD"], "PD", False),
-        (arr_rgb(fitted["MTV"], mask, windows["MTV"]), "MTV = 1 − PD", windows["MTV"], "MTV", False),
-    ]
-    pack(
-        "PD and MTV",
-        "CSF-calibrated PD and MTV = 1 − PD. This is the simplified Mezer step with a shared CSF median, not the spline pipeline.",
-        FOOTER_COMMON,
-        left_grid(pd_mtv, fonts, voxels, mask, left_w, body_h, inset_on=0),
-        voxel_panel,
-        DUR_MAP_MS,
-        "pd_mtv",
-    )
-
-    # 10. qMT curves
-    pack(
-        "qMT preparations and Sled–Pike RP model",
-        "Fifteen measured points and the Sled–Pike RP curve at the fitted F and kr, with R1r fixed equal to the VFA R1f. Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset. This is not a played least_squares trace. "
-        + QMT_CSF_NOTE,
-        FOOTER_COMMON + " " + FOOTER_QMT,
-        left_grid(
-            [
-                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "Fitted F (context)", windows["qMT_F"], "F", False),
-                (arr_rgb(fitted["qMT_kr"], mask, windows["qMT_kr"]), "Fitted kr (context)", windows["qMT_kr"], "s⁻¹", False),
-            ],
-            fonts,
-            voxels,
-            mask,
-            left_w,
-            body_h,
-            inset_on=0,
-        ),
-        qmt_model,
-        DUR_QMT_CURVE_MS,
-        "qmt_curves",
-    )
-
-    # 11. qMT maps and metrics hold
-    pack(
-        "Fitted qMT maps",
-        "F and kr from the voxel-wise Sled–Pike RP fit (qmt-step 1, R1f from VFA, CSF not clamped). "
-        + QMT_CSF_NOTE,
-        FOOTER_COMMON + " " + FOOTER_QMT,
-        left_grid(
-            [
-                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "Fitted F", windows["qMT_F"], "F", False),
-                (arr_rgb(fitted["qMT_kr"], mask, windows["qMT_kr"]), "Fitted kr", windows["qMT_kr"], "s⁻¹", False),
-            ],
-            fonts,
-            voxels,
-            mask,
-            left_w,
-            body_h,
-            inset_on=0,
-        ),
-        qmt_model,
-        DUR_MAP_MS,
-        "qmt_maps",
-    )
-    pack(
-        "qMT: reference, fit, and error",
-        "Design F and kr | fitted maps | fit minus design. White-matter kr keeps a small bias from fixing R1r equal to the VFA R1f. "
-        + QMT_CSF_NOTE,
-        FOOTER_COMMON + " " + FOOTER_QMT,
-        left_grid(
-            [
-                (arr_rgb(phantom.F, mask, windows["qMT_F"]), "F reference", windows["qMT_F"], "F", False),
-                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "F fit", windows["qMT_F"], "F", False),
-                (arr_rgb(fitted["qMT_F"] - phantom.F, mask, windows["F_err"], diverging=True), "F error", windows["F_err"], "F", True),
-                (arr_rgb(fitted["qMT_kr"] - phantom.kr, mask, windows["kr_err"], diverging=True), "kr error", windows["kr_err"], "s⁻¹", True),
-            ],
-            fonts,
-            voxels,
-            mask,
-            left_w,
-            body_h,
-            inset_on=-1,
-        ),
-        qmt_model,
-        DUR_MAP_MS,
-        "qmt_triple",
-    )
-    pack(
-        "Seed-42 metrics from this run",
-        "Printed with the same rounding as the public README. MTsat R² is 0.9996 from JSON 0.999559, not 1.000. WM F and kr R² stay undefined.",
-        FOOTER_COMMON + " " + FOOTER_QMT,
-        left_grid(
-            [
-                (arr_rgb(fitted["T1"], mask, windows["T1"]), "T1", windows["T1"], "s", False),
-                (arr_rgb(fitted["T2"], mask, windows["T2"]), "T2", windows["T2"], "s", False),
-                (arr_rgb(fitted["qMT_F"], mask, windows["qMT_F"]), "F", windows["qMT_F"], "F", False),
-                (arr_rgb(fitted["MTV"], mask, windows["MTV"]), "MTV", windows["MTV"], "MTV", False),
-            ],
-            fonts,
-            voxels,
-            mask,
-            left_w,
-            body_h,
-            inset_on=-1,
-        ),
-        metrics_panel(right_w, body_h, fonts, run["official"]["stats"]),
-        DUR_METRICS_MS,
-        "metrics",
-    )
-    return frames
-
-
 
 def quantize_frame(image: Image.Image) -> Image.Image:
     return image.quantize(
@@ -1802,40 +1867,6 @@ def write_mp4(frames: list[Image.Image], durations: list[int], out_path: Path, t
     subprocess.run(cmd, check=True)
 
 
-def write_signals_and_fits(run: dict, path: Path) -> None:
-    contrasts = run["contrasts"]
-    fitted = run["fitted"]
-    voxels = run["voxels"]
-    np.savez_compressed(
-        path,
-        VFA=contrasts["VFA"],
-        VFA_FA=contrasts["VFA_FA"],
-        VFA_TR=contrasts["VFA_TR"],
-        MESE=contrasts["MESE"],
-        MESE_TE=contrasts["MESE_TE"],
-        PDw=contrasts["PDw"],
-        T1w=contrasts["T1w"],
-        MTon=contrasts["MTon"],
-        MToff=contrasts["MToff"],
-        qMTdata=contrasts["qMTdata"],
-        T1=fitted["T1"],
-        T2=fitted["T2"],
-        M0=run["m0"],
-        PD=fitted["PD"],
-        MTR=fitted["MTR"],
-        MTsat=fitted["MTsat"],
-        MTV=fitted["MTV"],
-        qMT_F=fitted["qMT_F"],
-        qMT_kr=fitted["qMT_kr"],
-        mask=run["mask"],
-        wm_row=np.int32(voxels["WM"]["row"]),
-        wm_col=np.int32(voxels["WM"]["col"]),
-        gm_row=np.int32(voxels["GM"]["row"]),
-        gm_col=np.int32(voxels["GM"]["col"]),
-        csf_row=np.int32(voxels["CSF"]["row"]),
-        csf_col=np.int32(voxels["CSF"]["col"]),
-    )
-
 
 def official_paths_are_protected(docs: Path, before: dict[str, str] | None) -> None:
     for name in OFFICIAL_HERO:
@@ -1856,15 +1887,34 @@ def write_meta(
     command: list[str],
     outputs: dict[str, str],
 ) -> None:
-    voxels_public = {}
+    rois_public = {}
+    overlaps = None
     for name in TISSUE_ORDER:
-        loc = run["voxels"][name]
-        voxels_public[name] = {
-            "row": loc["row"],
-            "col": loc["col"],
-            "centroid_row": loc["centroid_row"],
-            "centroid_col": loc["centroid_col"],
-            "distance_to_centroid": loc["distance_to_centroid"],
+        rec = run["roi_records"][name]
+        rois_public[name] = {
+            "center_row": rec["center_row"],
+            "center_col": rec["center_col"],
+            "voxel_count": rec["voxel_count"],
+            "distance_transform_at_center": rec["distance_transform_at_center"],
+            "target_radius_voxels": rec["target_radius_voxels"],
+            "disk_rule": rec["disk_rule"],
+        }
+        overlaps = rec["overlaps"]
+    roi_fits_public = {}
+    for name in TISSUE_ORDER:
+        item = run["roi_fits"][name]
+        roi_fits_public[name] = {
+            "center": list(item["center"]),
+            "voxel_count": item["voxel_count"],
+            "T1_s": item["fits"]["T1"],
+            "T2_s": item["fits"]["T2"],
+            "M0": item["fits"]["M0"],
+            "MTR": item["fits"]["MTR"],
+            "MTsat": item["fits"]["MTsat"],
+            "qMT_F": item["fits"]["F"],
+            "qMT_kr_per_s": item["fits"]["kr"],
+            "qMT_R1f_from_VFA": item["fits"]["R1f"],
+            "design": item["design"],
         }
     payload = {
         "object": "BrainWeb subject 04, mid-axial z = 182, stored slice 217×181, in-plane subsample 2",
@@ -1873,14 +1923,38 @@ def write_meta(
         "qmt_step": 1,
         "scratch_command": "python scripts/run_demo.py --phantom brain --seed 42 --out /tmp/aqmri-fitting-src --qmt-step 1",
         "metrics_stats_match_official": True,
-        "voxels": voxels_public,
-        "voxel_rule": "Masked voxel of each tissue closest to that tissue's centroid. Coordinates were not moved after residuals were inspected.",
+        "grid": {
+            "ny": int(run["phantom"].ny),
+            "nx": int(run["phantom"].nx),
+            "shape_row_col": [int(run["phantom"].ny), int(run["phantom"].nx)],
+            "note": "Stored hero slice after the loader anterior-up flip. Coordinates are (row, col) on this 217x181 grid. This is not the processed 216x180 k-space / CG-SENSE grid.",
+        },
+        "rois": rois_public,
+        "overlaps_voxel_count": overlaps,
+        "any_overlap": bool(overlaps and any(v > 0 for v in overlaps.values())),
+        "roi_rule": (
+            "On each tissue's winner-take-all mask (build_digital_brain_phantom labels, "
+            "threshold 0.01, WM then GM then CSF, intersected with the seed-42 fitted mask), "
+            "take the distance-transform maximum. Ties are broken by the lexicographic maximum "
+            "of (distance, row, column). Center a disk of target radius 4 "
+            "((dr)^2+(dc)^2 <= 16, axis-aligned diameter 9) on that point, then clip the disk "
+            "to that tissue mask. Locked centers and counts: WM (67, 111) n=49, "
+            "GM (57, 45) n=49, CSF (91, 85) n=49. No overlap."
+        ),
+        "curve_rule": (
+            "Curves and tabulated ROI fits use the mean signal of each ROI, then the same "
+            "closed-form T1/T2/MTR/MTsat and Sled–Pike qMT (_fit_voxel, R1f = 1 / that ROI's "
+            "VFA T1, R1r fixed equal to that R1f) on that mean curve. They are not the "
+            "arithmetic mean of voxel-level fitted maps."
+        ),
+        "roi_mean_fits": roi_fits_public,
+        "csf_honesty": CSF_HONESTY,
         "display_windows": {key: [float(a), float(b)] for key, (a, b) in windows.items()},
         "window_rule": "One fixed window per map, taken from the finished array (1st–99th percentile for MTR/MTsat, 0-to-99th otherwise). Contrast families share one window. Frames are not autoscaled. Slices are nearest-neighbour, with no smoothing, denoising, or interpolation to look in-vivo.",
-        "voxel_residuals": residuals,
+        "roi_residuals": residuals,
         "residual_note": (
-            "Residuals at the centroid voxels are recorded for reviewers. "
-            "When CSF F is near zero, kr is weakly determined; that value was not hidden by moving the voxel."
+            "Residuals of the ROI-mean curves against the mean-curve fits are recorded for reviewers. "
+            "When CSF F is near the lower bound, kr is weakly determined."
         ),
         "official_sha256": official_sha,
         "outputs": outputs,
@@ -1908,8 +1982,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--out-dir",
         type=Path,
-        default=ROOT / "docs" / "demo_outputs",
-        help="Directory for new walkthrough files only",
+        required=True,
+        help="Independent directory for new walkthrough files. Must not be docs/demo_outputs/.",
     )
     parser.add_argument("--no-mp4", action="store_true", help="Skip the optional mp4")
     return parser.parse_args(argv)
@@ -1919,13 +1993,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     docs = (ROOT / "docs" / "demo_outputs").resolve()
     out_dir = args.out_dir.resolve()
+    if out_dir == docs:
+        raise SystemExit(
+            "Refusing to write walkthrough files into docs/demo_outputs/. "
+            "Pass a separate --out-dir."
+        )
     official_before = {name: _sha256(docs / name) for name in OFFICIAL_HERO}
     official_paths_are_protected(docs, official_before)
 
     phantom = build_digital_brain_phantom()
     run = load_run(args.scratch, args.official_metrics, phantom)
     windows = display_windows(run)
-    residuals = voxel_residuals(run)
+    residuals = roi_residuals(run)
     fonts = _load_fonts()
     left_w, right_w, body_h = reserved_body(fonts)
     if body_h < 400 or left_w < 400:
@@ -1940,7 +2019,6 @@ def main(argv: list[str] | None = None) -> int:
     meta_path = out_dir / "fitting_walkthrough_meta.json"
     mp4_path = out_dir / "fitting_walkthrough.mp4"
 
-    # Never overwrite official hero files, even if --out-dir points at docs/demo_outputs.
     for path in (gif_path, key_path, meta_path, mp4_path):
         if path.name in OFFICIAL_HERO:
             raise SystemExit(f"Refusing to write official file name {path.name}")
@@ -1952,17 +2030,14 @@ def main(argv: list[str] | None = None) -> int:
         "fitting_walkthrough_keyframes.png": str(key_path),
         "fitting_walkthrough_meta.json": str(meta_path),
     }
-    signals_path = args.scratch / "signals_and_fits.npz"
-    write_signals_and_fits(run, signals_path)
-    outputs["signals_and_fits.npz"] = str(signals_path)
 
     if not args.no_mp4:
-        tmp = args.scratch / "walkthrough_frames"
-        try:
-            write_mp4(images, durations, mp4_path, tmp)
-            outputs["fitting_walkthrough.mp4"] = str(mp4_path)
-        except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-            print(f"Optional mp4 was not written: {exc}")
+        with tempfile.TemporaryDirectory(prefix="walkthrough-mp4-") as tmp:
+            try:
+                write_mp4(images, durations, mp4_path, Path(tmp))
+                outputs["fitting_walkthrough.mp4"] = str(mp4_path)
+            except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+                print(f"Optional mp4 was not written: {exc}")
 
     write_meta(
         meta_path,
@@ -1983,10 +2058,14 @@ def main(argv: list[str] | None = None) -> int:
     print("Official hero SHA-256 unchanged:")
     for name in OFFICIAL_HERO:
         print(f"  {name} {_sha256(docs / name)}")
-    print("Centroid voxels (row, col):")
+    print("ROI centers (row, col) and voxel counts:")
     for name in TISSUE_ORDER:
-        loc = run["voxels"][name]
-        print(f"  {name}: ({loc['row']}, {loc['col']})")
+        rec = run["roi_records"][name]
+        print(f"  {name}: ({rec['center_row']}, {rec['center_col']}) n={rec['voxel_count']}")
+    print("ROI-mean fits:")
+    for name in TISSUE_ORDER:
+        fits = run["roi_fits"][name]["fits"]
+        print(f"  {name}: T1={fits['T1']:.4f} s  T2={fits['T2']:.4f} s  F={fits['F']:.5f}  kr={fits['kr']:.2f} /s")
     return 0
 
 

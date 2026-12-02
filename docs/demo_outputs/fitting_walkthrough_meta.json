@@ -5,30 +5,115 @@
   "qmt_step": 1,
   "scratch_command": "python scripts/run_demo.py --phantom brain --seed 42 --out /tmp/aqmri-fitting-src --qmt-step 1",
   "metrics_stats_match_official": true,
-  "voxels": {
+  "grid": {
+    "ny": 217,
+    "nx": 181,
+    "shape_row_col": [
+      217,
+      181
+    ],
+    "note": "Stored hero slice after the loader anterior-up flip. Coordinates are (row, col) on this 217x181 grid. This is not the processed 216x180 k-space / CG-SENSE grid."
+  },
+  "rois": {
     "WM": {
-      "row": 110,
-      "col": 88,
-      "centroid_row": 110.20010531858873,
-      "centroid_col": 89.75153589608566,
-      "distance_to_centroid": 1.7629294182706456
+      "center_row": 67,
+      "center_col": 111,
+      "voxel_count": 49,
+      "distance_transform_at_center": 14.0,
+      "target_radius_voxels": 4.0,
+      "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask"
     },
     "GM": {
-      "row": 102,
-      "col": 90,
-      "centroid_row": 100.75267981979182,
-      "centroid_col": 90.80643156750038,
-      "distance_to_centroid": 1.485307882230376
+      "center_row": 57,
+      "center_col": 45,
+      "voxel_count": 49,
+      "distance_transform_at_center": 5.0,
+      "target_radius_voxels": 4.0,
+      "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask"
     },
     "CSF": {
-      "row": 101,
-      "col": 87,
-      "centroid_row": 101.21515892420538,
-      "centroid_col": 86.90220048899755,
-      "distance_to_centroid": 0.23634319752752778
+      "center_row": 91,
+      "center_col": 85,
+      "voxel_count": 49,
+      "distance_transform_at_center": 6.0,
+      "target_radius_voxels": 4.0,
+      "disk_rule": "(row-center_row)^2 + (col-center_col)^2 <= 16, then AND with the tissue mask"
     }
   },
-  "voxel_rule": "Masked voxel of each tissue closest to that tissue's centroid. Coordinates were not moved after residuals were inspected.",
+  "overlaps_voxel_count": {
+    "WM-GM": 0,
+    "WM-CSF": 0,
+    "GM-CSF": 0
+  },
+  "any_overlap": false,
+  "roi_rule": "On each tissue's winner-take-all mask (build_digital_brain_phantom labels, threshold 0.01, WM then GM then CSF, intersected with the seed-42 fitted mask), take the distance-transform maximum. Ties are broken by the lexicographic maximum of (distance, row, column). Center a disk of target radius 4 ((dr)^2+(dc)^2 <= 16, axis-aligned diameter 9) on that point, then clip the disk to that tissue mask. Locked centers and counts: WM (67, 111) n=49, GM (57, 45) n=49, CSF (91, 85) n=49. No overlap.",
+  "curve_rule": "Curves and tabulated ROI fits use the mean signal of each ROI, then the same closed-form T1/T2/MTR/MTsat and Sled\u2013Pike qMT (_fit_voxel, R1f = 1 / that ROI's VFA T1, R1r fixed equal to that R1f) on that mean curve. They are not the arithmetic mean of voxel-level fitted maps.",
+  "roi_mean_fits": {
+    "WM": {
+      "center": [
+        67,
+        111
+      ],
+      "voxel_count": 49,
+      "T1_s": 1.1114999055862427,
+      "T2_s": 0.07150646959265158,
+      "M0": 0.6529325246810913,
+      "MTR": 37.13964080810547,
+      "MTsat": 1.8160794973373413,
+      "qMT_F": 0.14782861846738962,
+      "qMT_kr_per_s": 25.584141399152326,
+      "qMT_R1f_from_VFA": 0.8996851866330714,
+      "design": {
+        "T1": 1.1111111640930176,
+        "T2": 0.0714285746216774,
+        "F": 0.14999999105930328,
+        "kr": 25.0
+      }
+    },
+    "GM": {
+      "center": [
+        57,
+        45
+      ],
+      "voxel_count": 49,
+      "T1_s": 1.6687729358673096,
+      "T2_s": 0.1001613962312772,
+      "M0": 0.6967913508415222,
+      "MTR": 26.908689498901367,
+      "MTsat": 0.8333926796913147,
+      "qMT_F": 0.06655254298460737,
+      "qMT_kr_per_s": 17.17793505282616,
+      "qMT_R1f_from_VFA": 0.5992427001341983,
+      "design": {
+        "T1": 1.6666666269302368,
+        "T2": 0.10000000149011612,
+        "F": 0.06999999284744263,
+        "kr": 16.0
+      }
+    },
+    "CSF": {
+      "center": [
+        91,
+        85
+      ],
+      "voxel_count": 49,
+      "T1_s": 3.9960241317749023,
+      "T2_s": 0.33305095683261954,
+      "M0": 1.1163254976272583,
+      "MTR": 0.011565756052732468,
+      "MTsat": 0.0002202776522608474,
+      "qMT_F": 0.0008303048066286287,
+      "qMT_kr_per_s": 0.1596841530270101,
+      "qMT_R1f_from_VFA": 0.25024873900244266,
+      "design": {
+        "T1": 4.0,
+        "T2": 0.3333333432674408,
+        "F": 0.0,
+        "kr": 0.0
+      }
+    }
+  },
+  "csf_honesty": "At the CSF ROI (mean of 49 mask voxels, center row 91, col 85), fitted F is 0.00083, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design value 0).",
   "display_windows": {
     "VFA": [
       0.0,
@@ -108,58 +193,57 @@
     ]
   },
   "window_rule": "One fixed window per map, taken from the finished array (1st\u201399th percentile for MTR/MTsat, 0-to-99th otherwise). Contrast families share one window. Frames are not autoscaled. Slices are nearest-neighbour, with no smoothing, denoising, or interpolation to look in-vivo.",
-  "voxel_residuals": {
+  "roi_residuals": {
     "WM": {
-      "row": 110,
-      "col": 88,
+      "center_row": 67,
+      "center_col": 111,
+      "voxel_count": 49,
       "design": {
         "T1": 1.1111111640930176,
         "T2": 0.0714285746216774,
-        "F": 0.15000000596046448,
+        "F": 0.14999999105930328,
         "kr": 25.0
       },
       "fit": {
-        "T1": 1.1227542161941528,
-        "T2": 0.07126639038324356,
-        "M0": 0.6942691206932068,
-        "PD": 0.634518027305603,
-        "MTR": 36.86408615112305,
-        "MTsat": 1.8061820268630981,
-        "MTV": 0.36548200249671936,
-        "F": 0.14458619058132172,
-        "kr": 26.7153263092041
+        "T1": 1.1114999055862427,
+        "T2": 0.07150646959265158,
+        "M0": 0.6529325246810913,
+        "MTR": 37.13964080810547,
+        "MTsat": 1.8160794973373413,
+        "F": 0.14782861846738962,
+        "kr": 25.584141399152326
       },
-      "vfa_rmse": 7.352106789506196e-06,
-      "mese_rmse": 0.0007717877277215495,
-      "qmt_rmse": 0.002409226663048303
+      "vfa_rmse": 7.652406970614869e-07,
+      "mese_rmse": 0.00029805117688718694,
+      "qmt_rmse": 0.0004449916083228464
     },
     "GM": {
-      "row": 102,
-      "col": 90,
+      "center_row": 57,
+      "center_col": 45,
+      "voxel_count": 49,
       "design": {
         "T1": 1.6666666269302368,
         "T2": 0.10000000149011612,
-        "F": 0.07000000029802322,
+        "F": 0.06999999284744263,
         "kr": 16.0
       },
       "fit": {
-        "T1": 1.6660120487213135,
-        "T2": 0.10143513232469559,
-        "M0": 0.7401362657546997,
-        "PD": 0.6749593019485474,
-        "MTR": 27.05494499206543,
-        "MTsat": 0.8316079378128052,
-        "MTV": 0.325040727853775,
-        "F": 0.06675053387880325,
-        "kr": 17.679121017456055
+        "T1": 1.6687729358673096,
+        "T2": 0.1001613962312772,
+        "M0": 0.6967913508415222,
+        "MTR": 26.908689498901367,
+        "MTsat": 0.8333926796913147,
+        "F": 0.06655254298460737,
+        "kr": 17.17793505282616
       },
-      "vfa_rmse": 4.0690148783060686e-05,
-      "mese_rmse": 0.0021791144700671525,
-      "qmt_rmse": 0.002488841226995039
+      "vfa_rmse": 3.079786235000933e-05,
+      "mese_rmse": 0.00016093441608262568,
+      "qmt_rmse": 0.0005745993537735605
     },
     "CSF": {
-      "row": 101,
-      "col": 87,
+      "center_row": 91,
+      "center_col": 85,
+      "voxel_count": 49,
       "design": {
         "T1": 4.0,
         "T2": 0.3333333432674408,
@@ -167,22 +251,20 @@
         "kr": 0.0
       },
       "fit": {
-        "T1": 3.894136428833008,
-        "T2": 0.33242225646972656,
-        "M0": 1.1026538610458374,
-        "PD": 1.0058672428131104,
-        "MTR": 0.12705841660499573,
-        "MTsat": -0.002146028447896242,
-        "MTV": -0.005867237225174904,
-        "F": 0.00013788438809569925,
-        "kr": 27.698486328125
+        "T1": 3.9960241317749023,
+        "T2": 0.33305095683261954,
+        "M0": 1.1163254976272583,
+        "MTR": 0.011565756052732468,
+        "MTsat": 0.0002202776522608474,
+        "F": 0.0008303048066286287,
+        "kr": 0.1596841530270101
       },
-      "vfa_rmse": 0.000162885125856224,
-      "mese_rmse": 0.0014414615146104608,
-      "qmt_rmse": 0.0021331120812566875
+      "vfa_rmse": 7.90203792208046e-06,
+      "mese_rmse": 5.080697956040328e-05,
+      "qmt_rmse": 0.00046562517238595366
     }
   },
-  "residual_note": "Residuals at the centroid voxels are recorded for reviewers. When CSF F is near zero, kr is weakly determined; that value was not hidden by moving the voxel.",
+  "residual_note": "Residuals of the ROI-mean curves against the mean-curve fits are recorded for reviewers. When CSF F is near the lower bound, kr is weakly determined.",
   "official_sha256": {
     "demo_preview.gif": "252bac5be5e0e670133de43e70560522ac7d155031492dcf6c1d8716933cca5e",
     "sequence_waveform.png": "9904b9d10e44d6b03acaae23617c82d39623fd288a3054f311369ce9aee82e6d",
@@ -194,7 +276,6 @@
     "fitting_walkthrough.gif": "fitting_walkthrough.gif",
     "fitting_walkthrough_keyframes.png": "fitting_walkthrough_keyframes.png",
     "fitting_walkthrough_meta.json": "fitting_walkthrough_meta.json",
-    "signals_and_fits.npz": "/tmp/aqmri-fitting-src/signals_and_fits.npz",
     "fitting_walkthrough.mp4": "fitting_walkthrough.mp4"
   },
   "script": "scripts/make_fitting_walkthrough.py",
@@ -203,6 +284,6 @@
     "--scratch",
     "/tmp/aqmri-fitting-src",
     "--out-dir",
-    "docs/demo_outputs"
+    "/workspace/auto-qMRI-Agent-fitting-notes/walkthrough-roi-official"
   ]
 }
