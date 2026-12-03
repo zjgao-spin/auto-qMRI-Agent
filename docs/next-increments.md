@@ -1,5 +1,5 @@
 ## Next increments (not in this demo)
 
 - Continuous-wave, Ramani, `qmt_sirfse`, `qmt_bssfp`, ihMT, and spin-lock. A Yarnykh option exists in the fitter and is not the reported path.
-- The Mezer spline receive profile (`mtv_mrQ` spline B1−). White matter here is a single T1, so an R1 regression inside WM is singular. A WM-only smoothing spline did not reduce design-referenced MTV error relative to the Gaussian smooth of white-matter M0, and that smooth still runs low. A two-tissue quadratic improved the circular disk and increased coil-shape error on the BrainWeb slice, so it is not used.
+- The Mezer spline receive profile (`mtv_mrQ` spline B1−). White matter here is a single T1, so an R1 regression inside WM is singular. The receive field in this demo is a degree-2 polynomial of eroded white-matter M0, scaled by the CSF median. A higher-order polynomial fit the WM samples more tightly and extrapolated worse. A two-tissue spatial quadratic was not better than the WM-only quadratic on design-referenced PD, so it is not used.
 - Radial and spiral CG-SENSE, gridding, density compensation, Tikhonov regularization, sensitivity estimation, and the Maier et al. 2021 radial in-vivo challenge data.

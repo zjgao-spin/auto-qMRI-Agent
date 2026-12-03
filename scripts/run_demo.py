@@ -34,7 +34,7 @@ from auto_qmri.phantom import build_brain_phantom, csf_pd_scale
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
 from auto_qmri.qmrlab.mt_sat import fit_mtsat
 from auto_qmri.qmrlab.mtv import fit_mtv
-from auto_qmri.qmrlab.qmt_spgr import fit_qmt_spgr_map
+from auto_qmri.qmrlab.qmt_spgr import LB, UB, fit_qmt_spgr_map
 from auto_qmri.qmrlab.t2_relaxometry import fit_t2_mese
 from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
 from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences
@@ -77,20 +77,26 @@ def _brainweb_metrics_note(synthesis_meta: dict | None) -> str:
         "so copying the fit onto itself is not this comparison. "
         "PD uses the same CSF-median calibration of M0, compared with phantom PD "
         "divided by the same median. Any PD or MTV bias that remains is not a "
-        "mean-versus-median mismatch. The receive field is still a Gaussian smooth "
-        "of white-matter M0, and MTV is still the simplified 1 - PD step. "
+        "mean-versus-median mismatch. The receive-field shape is a degree-2 "
+        "polynomial of eroded white-matter M0. That polynomial still carries "
+        "white-matter proton density; multiplying by the same CSF median removes "
+        "the scale so the reported coil is the multiplicative factor with CSF "
+        "water set to 1. It does not read the simulated coil. MTV is still the "
+        "simplified 1 - PD step, not the Mezer spline. "
         "On the MRzero path that M0 is divided by the GRE T2 weight at the ADC "
         f"({GRE_SAMPLE_TIME_S * 1e3:.3f} ms). A negative PD R² is a CSF-calibration "
         "scale failure and is reported in the metrics, including the overview box. "
         "qMT is fifteen SPGR preparations: offsets 443, 1088, 2732, 6862 and "
         "17235 Hz at 142°, 426° and 1000°. Two powers do not separate F from kr "
-        "at this SNR. R1r is fixed equal to the VFA R1f; BrainWeb parenchyma "
-        "uses R1r = 1 s^-1, so kr keeps a small bias from that assumption. "
+        "at this SNR. R1r is fixed at 1 s^-1. It is not estimated, and it is not "
+        "set equal to the free-pool R1. BrainWeb white matter and gray matter "
+        "use that same restricted-pool rate; CSF has no restricted pool (F = 0), "
+        "so the constant does not identify F or kr there. "
         "The fit is voxelwise when qmt_step is 1. WM F and kr R² stay undefined "
         "when the reference is constant inside WM and the fit is not exact. "
-        "kr is still a little noisier than F. A few percent of CSF voxels can "
-        "still reach the F or kr bound; WM and GM do not, and the CSF median "
-        "stays near 0."
+        "kr is still a little noisier than F. CSF can still sit on a fit bound. "
+        "Those fractions are in qmt_bound_hits and are not an official score. "
+        "WM and GM do not hit a bound, and the CSF median stays near 0."
     )
     if synthesis_meta and synthesis_meta.get("brainweb_signal_model"):
         return (
@@ -261,7 +267,12 @@ def main() -> int:
         "MTR": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTsat": {"reference": "design_twopool", "noise": data["synthesis_meta"]["mpm_noise"]},
         "MTV": {"reference": "phantom_design", "noise": "independent", "csf_statistic": "median"},
-        "qMT": {"r1f": "vfa", "csf_clamp": False, "step": args.qmt_step},
+        "qMT": {
+            "r1f": "vfa",
+            "r1r": "fixed_1_per_s",
+            "csf_clamp": False,
+            "step": args.qmt_step,
+        },
     }
     note = {
         "phantom": args.phantom,
@@ -314,6 +325,102 @@ def main() -> int:
         nmae_max=0.20,
         bias_abs_max=0.02,
     )
+    coil_true = data.get("CoilGain_true")
+    if coil_true is not None:
+        coil_err = (
+            np.asarray(mtv_out["CoilGain"], dtype=np.float64)
+            - np.asarray(coil_true, dtype=np.float64)
+        )[mask > 0]
+        coil_row = masked_stats(mtv_out["CoilGain"], np.asarray(coil_true), mask)
+        note["coil_gain"] = {
+            "reference": "simulated_multiplicative_coil",
+            "estimator": "degree2_polynomial_of_eroded_wm_m0_times_csf_median",
+            "official_recovery_gate": False,
+            "nmae": coil_row["nmae"],
+            "bias": coil_row["bias"],
+            "r2": coil_row["r2"],
+            "error_p05": float(np.percentile(coil_err, 5)),
+            "error_p95": float(np.percentile(coil_err, 95)),
+            "note": (
+                "Not an official recovery gate and not in the overview table. "
+                "Full brain mask versus the simulated multiplicative coil. "
+                "The estimator does not read that coil. Multiplying the "
+                "white-matter polynomial by the CSF median removes the "
+                "white-matter proton-density scale."
+            ),
+        }
+    if brainweb_compartments is not None:
+        sc_b = single_compartment_mask(brainweb_compartments) & (mask > 0)
+        wm_b = (np.asarray(brainweb_compartments[0]["pd"]) > 0) & sc_b
+        gm_b = (np.asarray(brainweb_compartments[1]["pd"]) > 0) & sc_b
+        csf_b = (np.asarray(brainweb_compartments[2]["pd"]) > 0) & sc_b
+        lit_b = literature_maps_on_single_compartment(brainweb_compartments)
+    else:
+        wm_b = (phantom.labels == 2) & (mask > 0)
+        gm_b = (phantom.labels == 1) & (mask > 0)
+        csf_b = (phantom.labels == 3) & (mask > 0)
+        lit_b = {"F": phantom.F, "kr": phantom.kr}
+    f_map = np.asarray(qmt_fit["F"], dtype=np.float64)
+    kr_map = np.asarray(qmt_fit["kr"], dtype=np.float64)
+    at_bound = (
+        (f_map <= float(LB[0]) * 1.05)
+        | (f_map >= float(UB[0]) * 0.99)
+        | (kr_map <= float(LB[1]) * 1.05)
+        | (kr_map >= float(UB[1]) * 0.99)
+    )
+
+    def _bound_frac(sel: np.ndarray) -> dict:
+        n = int(np.count_nonzero(sel))
+        if n == 0:
+            return {"n_voxels": 0}
+        ff = f_map[sel]
+        kk = kr_map[sel]
+        return {
+            "n_voxels": n,
+            "fraction_at_any_bound": float(np.count_nonzero(at_bound[sel]) / n),
+            "fraction_F_at_lower_bound": float(np.mean(ff <= float(LB[0]) * 1.05)),
+            "fraction_kr_at_upper_bound": float(np.mean(kk >= float(UB[1]) * 0.99)),
+        }
+
+    note["qmt_bound_hits"] = {
+        "rule": (
+            "F at or below 1.05 times the lower bound, or kr at or above "
+            "0.99 times the upper bound, counted separately and together"
+        ),
+        "bounds_F": [float(LB[0]), float(UB[0])],
+        "bounds_kr": [float(LB[1]), float(UB[1])],
+        "official_recovery_gate": False,
+        "WM": _bound_frac(wm_b),
+        "GM": _bound_frac(gm_b),
+        "CSF": _bound_frac(csf_b),
+    }
+
+    def _zero_ref_summary(est: np.ndarray, sel: np.ndarray) -> dict:
+        """CSF design F and kr are 0, which masked_stats drops (it skips ref == 0)."""
+        e = np.asarray(est, dtype=np.float64)[sel]
+        e = e[np.isfinite(e)]
+        if e.size == 0:
+            return {"n_voxels": 0, "median": None, "mean": None, "mae": None}
+        return {
+            "n_voxels": int(e.size),
+            "median": float(np.median(e)),
+            "mean": float(np.mean(e)),
+            "mae": float(np.mean(np.abs(e))),
+        }
+
+    # GM is in the figure. Official nmae stays WM-only (stats.qMT_*_WM).
+    # GM R² is undefined because the reference is constant inside the mask.
+    note["qmt_not_official"] = {
+        "note": (
+            "Single-compartment GM uses the same nmae as the official WM rows "
+            "and is not an official gate. CSF design F and kr are 0, so those "
+            "rows are median, mean, and mean absolute error, not nmae."
+        ),
+        "GM_F": masked_stats(qmt_fit["F"], lit_b["F"], gm_b.astype(np.float32)),
+        "GM_kr": masked_stats(qmt_fit["kr"], lit_b["kr"], gm_b.astype(np.float32)),
+        "CSF_F": _zero_ref_summary(qmt_fit["F"], csf_b),
+        "CSF_kr": _zero_ref_summary(qmt_fit["kr"], csf_b),
+    }
     metrics_path.write_text(json.dumps(note, indent=2) + "\n")
 
     contrast_keys = (

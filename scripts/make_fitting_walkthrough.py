@@ -131,9 +131,9 @@ ROI_SIGNAL_CAPTION = (
 
 # Expected rounded ROI-mean fits (seed 42), for a sanity check after recomputing.
 EXPECTED_ROI_FITS = {
-    "WM": {"T1": 1.111, "T2": 0.0715, "F": 0.1478, "kr": 25.58},
-    "GM": {"T1": 1.669, "T2": 0.100, "F": 0.0666, "kr": 17.18},
-    "CSF": {"T1": 3.996, "T2": 0.333, "F": 0.00083, "kr": 0.16},
+    "WM": {"T1": 1.112, "T2": 0.0716, "F": 0.15006, "kr": 24.66},
+    "GM": {"T1": 1.717, "T2": 0.1066, "F": 0.06895, "kr": 10.66},
+    "CSF": {"T1": 3.996, "T2": 0.333, "F": 0.000717, "kr": 0.11},
 }
 
 DUR_MAP_MS = 2500
@@ -344,12 +344,12 @@ ROW_LABELS = (
 EXPECTED_README_ROWS = {
     "T1": ("0.0109", "+0.00042 s", "0.9981"),
     "T2": ("0.0139", "+2.5e-4 s", "0.9856"),
-    "PD": ("0.0161", "+0.0052", "0.9875"),
+    "PD": ("0.0108", "−0.0010", "0.9910"),
     "MTR": ("0.0054", "−0.00423", "0.9960"),
     "MTsat": ("0.0079", "−1.1e-4", "0.9997"),
-    "MTV": ("0.0328", "−0.0117", "0.9842"),
-    "qMT_F_WM": ("0.0242", "−0.0023", "undefined"),
-    "qMT_kr_WM": ("0.0544", "+0.560 /s", "undefined"),
+    "MTV": ("0.0132", "−0.0037", "0.9960"),
+    "qMT_F_WM": ("0.0210", "+0.0001", "undefined"),
+    "qMT_kr_WM": ("0.0512", "+0.044 /s", "undefined"),
 }
 
 
@@ -1837,7 +1837,7 @@ def build_frames(
 
     pack(
         "qMT preparations and Sled–Pike RP model",
-        "Fifteen measured points are the mean qMT signal in each ROI. The Sled–Pike RP curve is fitted to that mean curve, with R1r fixed equal to the VFA R1f of the same ROI. Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset.\n"
+        "Fifteen measured points are the mean qMT signal in each ROI. The Sled–Pike RP curve is fitted to that mean curve, with R1r fixed at 1/s (not set equal to the VFA R1f). Marker shapes are the 142°, 426° and 1000° pulses; the axis is MT offset.\n"
         + run["csf_honesty"],
         FOOTER_RUNNING,
         left_grid(
@@ -2266,7 +2266,7 @@ def write_meta(
             "Curves and tabulated ROI fits use the mean non-exchanging multi-compartment signal "
             "of each ROI (from contrasts.npz of this scratch run), then the same "
             "closed-form T1/T2/MTR/MTsat and Sled–Pike qMT (_fit_voxel, R1f = 1 / that ROI's "
-            "VFA T1, R1r fixed equal to that R1f) on that mean curve. They are not the "
+            "VFA T1, R1r fixed at 1/s) on that mean curve. They are not the "
             "arithmetic mean of voxel-level fitted maps."
         ),
         "roi_compartment_counts": {
