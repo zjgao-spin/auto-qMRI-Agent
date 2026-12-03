@@ -40,6 +40,7 @@ _OFFICIAL_SUBPLOT_HSPACE = 0.18786330542621255
 _OFFICIAL_SUBPLOT_WSPACE = 0.26730310262529866
 _QMT_CAPTION_FRAC = 0.05
 _QMT_MULTILINE_CAPTION_RESERVE_IN = 0.58
+_QMT_CAPTION_LINE_STEP_IN = 0.155
 _QMT_TOP_FRAC = 0.98
 _OFFICIAL_SUBPLOT_RIGHT_QMT = 0.966111111111111
 _COLORBAR_FRACTION = 0.042
@@ -146,12 +147,15 @@ def _place_figure_caption(
     if not lines:
         return
     if profile == "qmt":
-        line_step = 0.024 / fig_h
-        y0 = 0.01
+        step = _QMT_CAPTION_LINE_STEP_IN / fig_h
+        margin = 0.004
+        n = len(lines)
         for i, line in enumerate(lines):
+            # Figure y=0 is bottom: lines[0] highest y (top of caption band).
+            y = margin + (n - 1 - i) * step + step * 0.35
             fig.text(
                 0.5,
-                y0 + i * line_step,
+                y,
                 line,
                 ha="center",
                 va="bottom",

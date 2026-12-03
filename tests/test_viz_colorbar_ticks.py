@@ -74,6 +74,14 @@ def test_qmt_figure_caption_three_lines() -> None:
     assert "F ±0.060" in lines[2]
 
 
+def test_qmt_caption_line_step_is_readable_fraction() -> None:
+    from auto_qmri.viz import _QMT_CAPTION_LINE_STEP_IN, _figure_height
+
+    fig_h = _figure_height(3, "qmt", legend=True, caption=True)
+    step_frac = _QMT_CAPTION_LINE_STEP_IN / fig_h
+    assert step_frac > 0.012
+
+
 def test_figure_height_qmt_smaller_extra_than_maps() -> None:
     maps_h = _figure_height(6, "maps", legend=True, caption=True)
     qmt_h = _figure_height(3, "qmt", legend=True, caption=True)
