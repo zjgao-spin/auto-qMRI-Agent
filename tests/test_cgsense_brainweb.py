@@ -30,13 +30,14 @@ METRICS = ROOT / "docs" / "demo_outputs" / "recon_cgsense_brainweb_metrics.json"
 FIGURE = ROOT / "docs" / "demo_outputs" / "recon_cgsense_brainweb_overview.png"
 README = ROOT / "README.md"
 
-# qMRI hero artifacts this increment must leave byte-for-byte.
+# qMRI hero artifacts. Preview, overview, and metrics.json match the official
+# BrainWeb run. Waveform and schematic stay byte-for-byte.
 QMRI_SHA256 = {
-    "docs/demo_outputs/demo_preview.gif": "dbf936fa0cd0ac8469c43e6a3c3b021ba561e026c525145fb9ab4147aa1e1ce2",
+    "docs/demo_outputs/demo_preview.gif": "cc5187573679be300b42cf254d7b98492c66c18928673a5c68c1b611ca9c0274",
     "docs/demo_outputs/sequence_waveform.png": "9904b9d10e44d6b03acaae23617c82d39623fd288a3054f311369ce9aee82e6d",
     "docs/demo_outputs/method_schematic.png": "2fc31c4deff36b741fd93ba2b15bbb2c22b3420269785b289e1fccfe689bfa8f",
-    "docs/demo_outputs/demo_overview.png": "3c0ab842e674c3bfdb6dd2bdb04e330669f75a8257e9b70ebef6be689f87609a",
-    "docs/demo_outputs/metrics.json": "aa2542e4a44b9b78bdd3c5626f6913a333fb95054cd64ddbfaabe272d0dbe78d",
+    "docs/demo_outputs/demo_overview.png": "bcc8952f82c56715b19491b0317921e39e1faf5710a899242063aa2b360d2da7",
+    "docs/demo_outputs/metrics.json": "c9b1b2bcf451520c514fc461a95e9df6a5aab4f5bb1519f3857720cbb4624ba9",
 }
 
 

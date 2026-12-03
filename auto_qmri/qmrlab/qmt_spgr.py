@@ -19,6 +19,11 @@ LB = np.array([0.0001, 0.0001])
 UB = np.array([0.5, 45.0])
 # qMRLab qmt_spgr starting vector (F, kr). Inside the bounds.
 ST = np.array([0.16, 30.0])
+# Restricted-pool R1 is not identifiable from this protocol, so it is not fitted.
+# 1 /s is the fixed value used for parenchyma in this phantom (and the qMRLab
+# starting R1r). Setting R1r equal to the free-pool R1 instead left a positive
+# kr bias wherever R1f is below 1 /s (BrainWeb WM 0.9 /s, GM 0.6 /s).
+R1R_FIXED = 1.0
 
 # Set in worker processes. Angles are identical for every voxel.
 _FIT_CTX: dict = {}
@@ -38,7 +43,7 @@ def _fit_voxel(
 
     def residual(x: np.ndarray) -> np.ndarray:
         pred = spgr_srp_curve(
-            x[0], x[1], r1f, r1f, T2F_DEFAULT, T2R_DEFAULT, angles, offsets
+            x[0], x[1], r1f, R1R_FIXED, T2F_DEFAULT, T2R_DEFAULT, angles, offsets
         )
         if model == "Yarnykh":
             pred = pred ** 0.95
@@ -179,7 +184,8 @@ def fit_qmt_spgr_map(
 
     Default R1f is ``1/t1_map`` (VFA). CSF is fitted, not overwritten.
     ``clamp_csf=True`` is only for the labeled ablation helper below.
-    ``R1r`` is fixed equal to that R1f (Sled & Pike / qMRLab convention).
+    ``R1r`` is fixed at ``R1R_FIXED`` (1 /s). It is not estimated and it is not
+    set equal to R1f.
     """
     angles, offsets = default_qmt_protocol()
     ny, nx, _ = mtdata.shape

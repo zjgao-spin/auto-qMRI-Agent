@@ -1,8 +1,10 @@
 """Simplified MTV (Mezer et al., Nat Med 2013): ``1 - PD`` after CSF calibration.
 
-k-means splits CSF from parenchyma, then GM from WM. The receive field is a
-normalized Gaussian smooth of white-matter M0, not the mrQ spline and not an
-R1 regression. No qMRLab or mrQ source is copied.
+k-means splits CSF from parenchyma, then GM from WM. The receive-field shape is
+a degree-2 polynomial of eroded white-matter M0. The CSF median then removes
+the white-matter proton-density scale, so the reported coil is the
+multiplicative factor with CSF water set to 1. It is not the mrQ spline and
+not an R1 regression. No qMRLab or mrQ source is copied.
 """
 
 from __future__ import annotations
@@ -45,26 +47,68 @@ def _segment_kmeans_simple(r1: np.ndarray, mask: np.ndarray, csf_r1: float) -> t
     return csf, seg
 
 
-def _receive_profile_smooth(m0: np.ndarray, t1: np.ndarray, wm: np.ndarray, smooth: float) -> np.ndarray:
-    """Receive field from a normalized Gaussian smooth of WM M0.
+# Lowest-order polynomial that can follow a smooth receive bump. Degree 4 fits
+# the WM samples more tightly and increased design-referenced PD error on the
+# BrainWeb slice by extrapolating, so it is not used.
+_RECEIVE_POLY_DEGREE = 2
 
-    Filling non-WM with a constant and then blurring flattened the coil, so PD kept
-    the coil pattern and the CSF scale failed (negative R²). ``smooth`` is unused:
-    white matter in these phantoms is one T1, so ``[1, R1]`` on WM has rank 1 and
-    an R1 slope is not fit. A WM-only smoothing spline did not reduce design-referenced
-    MTV error. A two-tissue quadratic did on the circular disk and raised coil-shape
-    error on the BrainWeb slice, so it is not used either.
-    """
-    del t1, smooth
-    wm_ok = wm & np.isfinite(m0) & (m0 > 0)
-    if int(np.sum(wm_ok)) < 10:
-        return np.ones_like(m0, dtype=np.float32)
+
+def _polynomial_design(ny: int, nx: int, degree: int) -> np.ndarray:
+    """Monomials in FOV-normalized coordinates, shape ``(ny, nx, n_terms)``."""
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    y = (yy - (ny - 1) / 2.0) / float(ny)
+    x = (xx - (nx - 1) / 2.0) / float(nx)
+    cols = []
+    for i in range(degree + 1):
+        for j in range(degree + 1 - i):
+            cols.append((y ** i) * (x ** j))
+    return np.stack(cols, axis=-1)
+
+
+def _receive_profile_gaussian(m0: np.ndarray, wm_ok: np.ndarray) -> np.ndarray:
+    """Normalized Gaussian smooth of WM M0. Fallback when the polynomial is unavailable."""
     sigma = max(2.0, min(m0.shape) / 18.0)
     weight = wm_ok.astype(np.float64)
     num = gaussian_filter(m0.astype(np.float64) * weight, sigma=sigma)
     den = gaussian_filter(weight, sigma=sigma)
     gain = num / np.maximum(den, 1e-6)
     gain[den < 1e-3] = float(np.median(m0[wm_ok]))
+    return np.maximum(gain, 1e-3)
+
+
+def _receive_profile_smooth(m0: np.ndarray, t1: np.ndarray, wm: np.ndarray, smooth: float) -> np.ndarray:
+    """Receive-field shape from a degree-2 polynomial of WM M0.
+
+    The polynomial is fit only on the WM core. Evaluated over the image, it is
+    still proportional to white-matter proton density. ``fit_mtv`` multiplies by
+    the CSF median so the returned coil is the multiplicative factor with CSF
+    water set to 1.
+
+    Filling non-WM with a constant and then blurring flattened the coil, so PD
+    kept the coil pattern. ``smooth`` is unused: white matter in these phantoms
+    is one T1, so an R1 slope inside WM is not fit. A normalized Gaussian of the
+    same WM samples left a larger shape error on the BrainWeb slice, so it is
+    only the fallback.
+    """
+    del t1, smooth
+    wm_ok = wm & np.isfinite(m0) & (m0 > 0)
+    if int(np.sum(wm_ok)) < 10:
+        return np.ones_like(m0, dtype=np.float32)
+    degree = _RECEIVE_POLY_DEGREE
+    design = _polynomial_design(m0.shape[0], m0.shape[1], degree)
+    n_terms = design.shape[-1]
+    obs = m0[wm_ok].astype(np.float64)
+    if obs.size < n_terms + 4:
+        return _receive_profile_gaussian(m0, wm_ok).astype(np.float32)
+    coef, *_rest = np.linalg.lstsq(design[wm_ok], obs, rcond=None)
+    gain = design.reshape(-1, n_terms) @ np.asarray(coef, dtype=np.float64)
+    gain = gain.reshape(m0.shape)
+    if not np.all(np.isfinite(gain)):
+        return _receive_profile_gaussian(m0, wm_ok).astype(np.float32)
+    # A negative lobe is not a receive field. Fall back rather than clip a
+    # wild extrapolation into a fake coil.
+    if float(np.min(gain[wm_ok])) <= 0.0:
+        return _receive_profile_gaussian(m0, wm_ok).astype(np.float32)
     return np.maximum(gain, 1e-3).astype(np.float32)
 
 
@@ -76,12 +120,14 @@ def fit_mtv(
     spline_smoothness: float = 30.0,
     csf_t1_threshold: float = 1.0 / 0.35,
 ) -> dict:
-    """Erode WM, k-means seg, Gaussian WM coil, CSF-median PD, ``MTV = 1 - PD``.
+    """Erode WM, k-means seg, quadratic WM coil, CSF-median PD, ``MTV = 1 - PD``.
 
-    CSF is scaled with ``csf_pd_scale`` (the median). The design MTV array uses
-    that same statistic. This is the simplified Mezer step, not the spline
-    receive-profile pipeline. ``spline_smoothness`` is kept so older callers
-    still run; it is not applied.
+    CSF is scaled with ``csf_pd_scale`` (the median). The same factor multiplies
+    the polynomial so ``CoilGain`` is the multiplicative receive field after
+    white-matter proton density is removed (CSF water set to 1). The design MTV
+    array uses that same median. This is the simplified Mezer step, not the
+    spline receive-profile pipeline. ``spline_smoothness`` is kept so older
+    callers still run; it is not applied.
     """
     brain = mask > 0
     r1 = np.divide(1.0, t1, where=t1 > 0, out=np.zeros_like(t1, dtype=np.float64))
@@ -93,17 +139,21 @@ def fit_mtv(
     for _ in range(n_erode):
         wm = ndimage.binary_erosion(wm)
 
-    coil_gain = _receive_profile_smooth(m0, t1, wm, spline_smoothness)
-    pd_rel = m0.astype(np.float64) / np.maximum(coil_gain, 1e-6)
+    coil_shape = _receive_profile_smooth(m0, t1, wm, spline_smoothness)
+    pd_rel = m0.astype(np.float64) / np.maximum(coil_shape, 1e-6)
     csf_ok = csf & np.isfinite(pd_rel) & (pd_rel > 0)
     cal = csf_pd_scale(pd_rel[csf_ok]) if np.any(csf_ok) else 1.0
     pd_cal = pd_rel / max(cal, 1e-12)
+    # shape is proportional to WM proton density. The CSF median is that factor
+    # when CSF water is the reference (PD_csf → 1), so the stored coil matches
+    # the multiplicative gain in the signal equation.
+    coil_gain = np.maximum(coil_shape.astype(np.float64) * cal, 1e-3)
     mtv = 1.0 - pd_cal
     mtv[~brain] = 0
     return {
         "MTV": mtv.astype(np.float32),
         "PD_cal": pd_cal.astype(np.float32),
-        "CoilGain": coil_gain,
+        "CoilGain": coil_gain.astype(np.float32),
         "CSF": csf.astype(np.uint8),
         "seg": seg,
     }

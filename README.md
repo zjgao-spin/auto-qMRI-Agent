@@ -16,7 +16,7 @@ The preview below plays the pulse-sequence waveform, the method, and the results
 
 Still frames from the same run (not repeated below): [`sequence_waveform.png`](docs/demo_outputs/sequence_waveform.png), [`method_schematic.png`](docs/demo_outputs/method_schematic.png), [`demo_overview.png`](docs/demo_outputs/demo_overview.png). Map grids: [`maps.png`](docs/demo_outputs/maps.png), [`qmt_maps.png`](docs/demo_outputs/qmt_maps.png). Exact values: [`metrics.json`](docs/demo_outputs/metrics.json).
 
-The same run as a signal-and-model walkthrough: [`fitting_walkthrough.gif`](docs/demo_outputs/fitting_walkthrough.gif) ([keyframes](docs/demo_outputs/fitting_walkthrough_keyframes.png)). Measured points are the mean non-exchanging multi-compartment signal in three locked tissue ROIs (white matter, gray matter, and CSF) on winner-take-all labels, then the model curve is fitted to each mean curve; not an optimizer trace. The ROIs do not overlap. On the stored 217×181 hero slice they are radius-4 disks of 49 voxels each with centers WM (row 67, col 111), GM (57, 45), and CSF (91, 85). WM has 44 single-compartment and 5 mixed (with GM) voxels; GM has 4 single-compartment and 45 mixed (with CSF); CSF is 49/49 single-compartment. At the CSF ROI, fitted F is 0.00085, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design kr 0 /s).
+The same run as a signal-and-model walkthrough: [`fitting_walkthrough.gif`](docs/demo_outputs/fitting_walkthrough.gif) ([keyframes](docs/demo_outputs/fitting_walkthrough_keyframes.png)). Measured points are the mean non-exchanging multi-compartment signal in three locked tissue ROIs (white matter, gray matter, and CSF) on winner-take-all labels, then the model curve is fitted to each mean curve; not an optimizer trace. The ROIs do not overlap. On the stored 217×181 hero slice they are radius-4 disks of 49 voxels each with centers WM (row 67, col 111), GM (57, 45), and CSF (91, 85). WM has 44 single-compartment and 5 mixed (with GM) voxels; GM has 4 single-compartment and 45 mixed (with CSF); CSF is 49/49 single-compartment. At the CSF ROI, fitted F is 0.00072, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.11 /s; design kr 0 /s).
 
 ![Signal and model walkthrough at the white-matter, gray-matter, and CSF ROIs](docs/demo_outputs/fitting_walkthrough.gif)
 
@@ -26,16 +26,16 @@ Hero summary (seed 42), rounded from [`metrics.json`](docs/demo_outputs/metrics.
 |-----|------|------|-----|
 | T1 | 0.0109 | +0.00042 s | 0.9981 |
 | T2 | 0.0139 | +2.5×10⁻⁴ s | 0.9856 |
-| PD | 0.0161 | +0.0052 | 0.9875 |
+| PD | 0.0108 | −0.0010 | 0.9910 |
 | MTR | 0.0054 | −0.0042 | 0.9960 |
 | MTsat | 0.0079 | −1.1×10⁻⁴ | 0.9997 |
-| MTV | 0.0328 | −0.0117 | 0.9842 |
-| qMT F (WM) | 0.0242 | −0.0023 | undefined |
-| qMT kr (WM) | 0.0544 | +0.560 /s | undefined |
+| MTV | 0.0132 | −0.0037 | 0.9960 |
+| qMT F (WM) | 0.0210 | +0.0001 | undefined |
+| qMT kr (WM) | 0.0512 | +0.044 /s | undefined |
 
-PD bias is about **+0.0052** and MTV bias about **−0.0117** after the shared CSF median. [Limits](docs/limits.md) states what that residual is, why MTsat R² is not a perfect score, and the qMT kr floor. Hero `mtv_nontrivial` is true under the existing bounds (nmae ≤ 0.20 and |bias| ≤ 0.02). Those bounds were not loosened. The bias is not zero.
+PD bias is about **−0.0010** and MTV bias about **−0.0037** after the shared CSF median. [Limits](docs/limits.md) states what that residual is, why MTsat R² is not a perfect score, and what remains of the qMT kr error. Hero `mtv_nontrivial` is true under the existing bounds (nmae ≤ 0.20 and |bias| ≤ 0.02). Those bounds were not loosened. The bias is not zero.
 
-The circular **MRzero** run is supporting recovery testing. It does not replace these figures. Its maps are [`circular_maps.png`](docs/demo_outputs/circular_maps.png), [`circular_qmt_maps.png`](docs/demo_outputs/circular_qmt_maps.png), and [`circular_metrics.json`](docs/demo_outputs/circular_metrics.json). On that disk the same MTV comparison is nmae 0.162, bias +0.0094, R² 0.593, and `mtv_nontrivial` is true. Every CSF voxel there has one proton density, so the median and the mean match.
+The circular **MRzero** run is supporting recovery testing. It does not replace these figures. Its maps are [`circular_maps.png`](docs/demo_outputs/circular_maps.png), [`circular_qmt_maps.png`](docs/demo_outputs/circular_qmt_maps.png), and [`circular_metrics.json`](docs/demo_outputs/circular_metrics.json). On that disk the same MTV comparison is nmae 0.163, bias −0.0011, R² 0.581, and `mtv_nontrivial` is true. Every CSF voxel there has one proton density, so the median and the mean match.
 
 Cartesian CG-SENSE (circular disk and this BrainWeb slice) and the k-space filling path are documented under [Reconstruction](docs/reconstruction.md) and [K-space filling](docs/kspace-filling.md). They are not additional quantitative maps.
 
@@ -45,8 +45,8 @@ Cartesian CG-SENSE (circular disk and this BrainWeb slice) and the k-space filli
 - **Phantom.** Hero data are `data/brainweb/brainweb_subj04_slice182_sub2.npz` (anatomical axial, z = 182, in-plane subsample 2). `python scripts/run_demo.py` with no flag runs the circular 32×32 disk through MRzero. That path is for recovery checks. It does not replace the hero figures. That disk is not a brain, and it is not the source of the quantitative hero maps.
 - **Partial volume.** Official signals use a non-exchanging multi-compartment sum, not winner-take-all paint. Winner-take-all paint is still used for display, ROI rules, and locked recon paths, and is not the forward model for the official quantitative signals. Single-compartment voxels keep the original class parameters. Fitted values at mixed boundaries are effective parameters, not a new tissue class. See [Limits](docs/limits.md).
 - **Hero VFA / T2.** Analytic Ernst spoiled GRE and a mono-exponential spin echo, because the slice is too large for per-voxel MRzero. The circular path runs MRzero `isochromat_sim`. The [k-space filling](docs/kspace-filling.md) section runs one MRzero-Core phase graph on the processed 216×180 slice (further downsample factor 1, voxel 1.0 mm, no interpolation). It does not replace the hero VFA/T2 fit.
-- **MTsat R² and residual kr.** The overview prints MTsat R² as **0.9997** (JSON **0.999747**), not 1.000. White-matter kr bias is about **+0.560 /s** because R1r is fixed equal to the VFA R1f. At the CSF ROI (same locked geometry as the walkthrough), fitted F is 0.00085, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.16 /s; design kr 0 /s).
-- **PD / MTV.** Hero PD bias is about **+0.0052** (nmae 0.0161, R² 0.9875). Hero MTV bias is about **−0.0117** (nmae 0.0328, R² 0.9842). The bias is not zero.
+- **MTsat R² and residual kr.** The overview prints MTsat R² as **0.9997** (JSON **0.999747**), not 1.000. White-matter kr bias is about **+0.044 /s**. R1r is fixed at 1 /s and is not set equal to the VFA R1f. At the CSF ROI (same locked geometry as the walkthrough), fitted F is 0.00072, near the lower bound of 0.0001, so kr is weakly constrained (fit 0.11 /s; design kr 0 /s).
+- **PD / MTV.** Hero PD bias is about **−0.0010** (nmae 0.0108, R² 0.9910). Hero MTV bias is about **−0.0037** (nmae 0.0132, R² 0.9960). The bias is not zero.
 
 The full limits, including what each metric is compared to, the qMT protocol, coil gain, and the CSF-median MTV scale, are in [Limits](docs/limits.md).
 

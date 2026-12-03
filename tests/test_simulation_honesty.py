@@ -34,9 +34,9 @@ RECOVERY_THRESHOLDS = {
     "MTsat": {"nmae_max": 0.05, "r2_min": 0.9},
     # Design MTV (1 − PD after the shared CSF median), not the noiseless self-reference.
     # That self-copy is about 0.04 nmae and is rejected by mtv_recovery_is_nontrivial
-    # even though it would pass a numeric cap. On this disk the design nmae is
-    # about 0.16 because the WM Gaussian coil does not extrapolate perfectly.
-    # 0.20 is the regression guard for that comparison. Bias stays at 0.02.
+    # even though it would pass a numeric cap. On this disk the design-referenced
+    # nmae stays near 0.16 because MTV is a small 1 − PD. 0.20 is the regression
+    # guard for that comparison. It was not loosened. Bias stays at 0.02.
     "MTV": {"nmae_max": 0.20, "bias_abs_max": 0.02},
     "qMT_F_WM": {"nmae_max": 0.55},
 }
@@ -166,8 +166,11 @@ def test_mtv_self_copy_fails_gate_and_design_reference_holds():
     self_stats = masked_stats(mtv, mtv_clean, phantom.mask)
     design_stats = masked_stats(mtv, phantom.MTV, phantom.mask)
     # The old self-reference cap was 0.12. This copy still beats it, and is rejected.
+    # The quadratic's coefficients move a little between the noisy and noiseless
+    # M0, so this self-copy R² is about 0.89 rather than above 0.9. It is still
+    # the easy comparison. The recovery gate below is unchanged.
     assert self_stats["nmae"] < 0.12
-    assert self_stats["r2"] > 0.9
+    assert self_stats["r2"] > 0.85
     assert design_stats["nmae"] > self_stats["nmae"]
     bounds = RECOVERY_THRESHOLDS["MTV"]
     assert mtv_recovery_is_nontrivial(
@@ -365,6 +368,42 @@ def test_design_and_fit_share_the_csf_median():
     assert float(np.mean(csf_pd)) < 0.9
 
 
+def test_quadratic_receive_field_removes_constant_wm_pd():
+    """A quadratic coil times constant WM PD must not be reported at the PD scale.
+
+    The fitter sees only T1 and M0. It does not read the coil array.
+    """
+    ny = nx = 48
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    y = (yy - (ny - 1) / 2.0) / ny
+    x = (xx - (nx - 1) / 2.0) / nx
+    coil = 1.05 + 0.08 * y + 0.04 * x - 0.15 * y**2 + 0.05 * x**2
+    assert float(coil.min()) > 0.5
+    cy, cx = (ny - 1) / 2.0, (nx - 1) / 2.0
+    brain = (yy - cy) ** 2 / (ny * 0.42) ** 2 + (xx - cx) ** 2 / (nx * 0.38) ** 2 <= 1.0
+    wm = (yy - cy) ** 2 / (ny * 0.22) ** 2 + (xx - cx) ** 2 / (nx * 0.20) ** 2 <= 1.0
+    csf = ((yy - (cy + 1)) ** 2 / 9.0 + (xx - (cx - 8)) ** 2 / 16.0) <= 1.0
+    csf |= ((yy - (cy + 1)) ** 2 / 9.0 + (xx - (cx + 8)) ** 2 / 16.0) <= 1.0
+    csf &= brain & ~wm
+    wm &= brain
+    gm = brain & ~wm & ~csf
+    t1 = np.zeros((ny, nx), dtype=np.float32)
+    m0 = np.zeros((ny, nx), dtype=np.float32)
+    pd = np.zeros((ny, nx), dtype=np.float32)
+    t1[gm], m0[gm], pd[gm] = 1.6, (0.75 * coil[gm]).astype(np.float32), 0.75
+    t1[wm], m0[wm], pd[wm] = 1.0, (0.60 * coil[wm]).astype(np.float32), 0.60
+    t1[csf], m0[csf], pd[csf] = 4.0, coil[csf].astype(np.float32), 1.0
+    mask = brain.astype(np.float32)
+    fitted = fit_mtv(t1, m0, mask)
+    csf_fit = fitted["CSF"].astype(bool)
+    assert abs(float(np.median(fitted["PD_cal"][csf_fit])) - 1.0) < 1e-4
+    coil_stats = masked_stats(fitted["CoilGain"], coil.astype(np.float32), mask)
+    assert coil_stats["nmae"] < 0.02, coil_stats
+    assert abs(coil_stats["bias"]) < 0.02, coil_stats
+    pd_stats = masked_stats(fitted["PD_cal"], pd, mask)
+    assert pd_stats["nmae"] < 0.02, pd_stats
+
+
 def test_schematic_text_matches_backend():
     analytic = " ".join(schematic_box_text("analytic_spgr_and_se"))
     assert "Analytic spoiled GRE" in analytic
@@ -380,12 +419,13 @@ def test_schematic_text_matches_backend():
 
 
 def test_qmt_protocol_recovers_brainweb_wm_exchange():
-    """Two-power qMT cannot separate kr. The 15-prep protocol has to, even with R1r fixed to R1f."""
+    """Two-power qMT cannot separate kr. The 15-prep protocol has to, with R1r fixed at 1/s."""
     angles, offsets = default_qmt_protocol()
     assert angles.size == 15
     assert set(np.round(angles).astype(int).tolist()) == {142, 426, 1000}
     assert set(np.round(offsets).astype(int).tolist()) == {443, 1088, 2732, 6862, 17235}
-    # BrainWeb WM forward model: R1r = 1, while the fit fixes R1r = R1f = 0.9.
+    # Single-compartment forward model: T2f = 0.03, T2r = 1.3e-5, R1r = 1.
+    # The fit uses that same fixed R1r, not R1r = R1f.
     curve = spgr_srp_curve(0.15, 25.0, 0.9, 1.0, 0.03, 1.3e-5, angles, offsets)
     vol = np.zeros((1, 1, curve.size), dtype=np.float32)
     vol[0, 0] = curve.astype(np.float32)
@@ -394,7 +434,18 @@ def test_qmt_protocol_recovers_brainweb_wm_exchange():
     r1 = np.array([[0.9]], dtype=np.float32)
     fit = fit_qmt_spgr_map(vol, t1, mask, r1f_map=r1, clamp_csf=False)
     assert abs(float(fit["F"][0, 0]) - 0.15) < 0.005
-    assert abs(float(fit["kr"][0, 0]) - 25.0) < 1.5
+    # R1r = R1f (0.9) left a noiseless kr bias of about +0.5 /s. Fixed R1r = 1 /s
+    # must stay well under that floor.
+    assert abs(float(fit["kr"][0, 0]) - 25.0) < 0.2
+
+    gm_curve = spgr_srp_curve(0.07, 16.0, 0.6, 1.0, 0.03, 1.3e-5, angles, offsets)
+    vol[0, 0] = gm_curve.astype(np.float32)
+    t1_gm = np.array([[1.0 / 0.6]], dtype=np.float32)
+    r1_gm = np.array([[0.6]], dtype=np.float32)
+    gm_fit = fit_qmt_spgr_map(vol, t1_gm, mask, r1f_map=r1_gm, clamp_csf=False)
+    assert abs(float(gm_fit["F"][0, 0]) - 0.07) < 0.005
+    assert abs(float(gm_fit["kr"][0, 0]) - 16.0) < 0.2
+    vol[0, 0] = curve.astype(np.float32)
 
     rng = np.random.default_rng(42)
     sigma = 0.0023
