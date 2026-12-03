@@ -2,7 +2,7 @@
 
 This note freezes the official forward model and scoring rules for mixed voxels on the BrainWeb hero slice. Later reconstruction work should cite this document, not an informal reading of a figure or a README table.
 
-The scientific freeze is the partial-volume increment that landed in [PR #23](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/23) at commit [`849e2441065e507bdf46173d7ddfaa843e02fefe`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/849e2441065e507bdf46173d7ddfaa843e02fefe). Two later increments sit on top of that freeze and do not replace it: [PR #24](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/24) changed only how mixed voxels are drawn, and [PR #25](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/25) changed the coil and qMT `R1r` estimators, and therefore some official numbers on current `main`. Current `main` at the time of writing is [`ab64606f62c11aace321589c70bc7272d6630c07`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/ab64606f62c11aace321589c70bc7272d6630c07). Official numbers in the last section are from that commit. If those numbers move again, update that section only. Do not rewrite the frozen model or scoring as a coil or qMT change.
+The scientific freeze is the partial-volume increment that landed in [PR #23](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/23) at commit [`849e2441065e507bdf46173d7ddfaa843e02fefe`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/849e2441065e507bdf46173d7ddfaa843e02fefe). Two later increments sit on top of that freeze and do not replace it: [PR #24](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/24) changed only how mixed voxels are drawn, and [PR #25](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/25) changed the coil and qMT `R1r` estimators, and therefore some official numbers on current `main`. Current `main` at the time of writing is [`ab64606f62c11aace321589c70bc7272d6630c07`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/ab64606f62c11aace321589c70bc7272d6630c07). The official-numbers section records both the freeze-commit stats and the current-`main` stats, and labels which is which. If current-`main` numbers move again, update only the post-#25 table. Do not rewrite the frozen model or scoring as a coil or qMT change, and do not replace the #23/#24 table with later numbers.
 
 ## Scope
 
@@ -50,9 +50,28 @@ The fit column stays full-brain, including effective parameters on mixed voxels.
 
 T1, T2, MTR, and MTsat official nmae were unchanged by that increment. PD, MTV, and white-matter qMT F and kr moved, and some remaining limits are still visible. Those limits belong in [limits.md](limits.md). They are not a reason to loosen the scoring rules in this note.
 
-## Official numbers on current `main`
+## Official numbers at the freeze and on current `main`
 
-The table below is from `docs/demo_outputs/metrics.json` at `ab64606f62c11aace321589c70bc7272d6630c07` (`python scripts/run_demo.py --phantom brain --seed 42`, then the published official copies under `docs/demo_outputs/`). It is the current reference for readers of `main`. It is not the definition of the freeze. SHA-256 of that official `metrics.json` is `c9b1b2bcf451520c514fc461a95e9df6a5aab4f5bb1519f3857720cbb4624ba9`.
+The two tables below are both from official `docs/demo_outputs/metrics.json` after `python scripts/run_demo.py --phantom brain --seed 42`, then the published official copies under `docs/demo_outputs/`. The first table is the official scored numbers at this partial-volume freeze. The second is the current reference on `main` after a later fitting increment. Do not cite the second table as a result of this freeze, and do not merge the two into one baseline.
+
+### At PR #23 / `849e244` (unchanged by PR #24)
+
+SHA-256 of official `metrics.json` at [`849e2441065e507bdf46173d7ddfaa843e02fefe`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/849e2441065e507bdf46173d7ddfaa843e02fefe) is `4bb6159412881df989f1a0f1dbd4b64bbacaf8d26e596a1c1eb8f1751fef87e4`. [PR #24](https://github.com/zjgao-spin/auto-qMRI-Agent/pull/24) at [`800b3ff5f7c3b2be88dc9b30ec9435ffb901899d`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/800b3ff5f7c3b2be88dc9b30ec9435ffb901899d) did not change any official nmae, bias, or R² in `stats`. Its `metrics.json` hash is `aa2542e4a44b9b78bdd3c5626f6913a333fb95054cd64ddbfaabe272d0dbe78d` only because the metrics note was updated to describe the gray not-scored fill.
+
+| Metric | nmae | bias | R² |
+|--------|------|------|----|
+| T1 | 0.010889879132145 | +0.0004220848377436808 s | 0.9980721918029676 |
+| T2 | 0.013910739874258617 | +0.00025004889458826144 s | 0.9856198638621904 |
+| PD | 0.01605334041195895 | +0.005195623751822315 | 0.9874767274432852 |
+| MTR | 0.005376857958355192 | −0.0042284249578851615 | 0.9959792471868233 |
+| MTsat | 0.007931930960527587 | −0.00010754099068429232 | 0.9997472875833752 |
+| MTV | 0.03281731763003634 | −0.011691565159401092 | 0.9841993761541221 |
+| qMT F (WM) | 0.024183319223427518 | −0.002308590538955406 | undefined |
+| qMT kr (WM) | 0.054350644058795756 | +0.5603197822778686 /s | undefined |
+
+### After PR #25, on current `main` (`ab64606f`)
+
+These numbers are from [`ab64606f62c11aace321589c70bc7272d6630c07`](https://github.com/zjgao-spin/auto-qMRI-Agent/commit/ab64606f62c11aace321589c70bc7272d6630c07). SHA-256 of that official `metrics.json` is `c9b1b2bcf451520c514fc461a95e9df6a5aab4f5bb1519f3857720cbb4624ba9`. T1, T2, MTR, and MTsat are unchanged from the freeze table. PD, MTV, and white-matter qMT F and kr moved because of the later coil and `R1r` estimators, not because the frozen model or scoring changed.
 
 | Metric | nmae | bias | R² |
 |--------|------|------|----|
@@ -65,7 +84,7 @@ The table below is from `docs/demo_outputs/metrics.json` at `ab64606f62c11aace32
 | qMT F (WM) | 0.020971761382138288 | +6.54740037428694×10⁻⁵ | undefined |
 | qMT kr (WM) | 0.05124957596573583 | +0.04411629695008821 /s | undefined |
 
-White-matter F and kr R² stay undefined because the reference is constant inside the official WM mask and the fit is not exact. Coil gain versus the simulated multiplicative coil on the full brain mask is nmae 0.010712443598924062, bias −0.01155012908968366, R² 0.5704946698471385. That comparison is recorded in `metrics.json` and is not an official recovery gate.
+White-matter F and kr R² stay undefined in both tables because the reference is constant inside the official WM mask and the fit is not exact. After PR #25, coil gain versus the simulated multiplicative coil on the full brain mask is nmae 0.010712443598924062, bias −0.01155012908968366, R² 0.5704946698471385. That comparison is recorded in the current `metrics.json` and is not an official recovery gate.
 
 Locked ROI centers on this 217×181 slice are unchanged: WM (67, 111), GM (57, 45), CSF (91, 85), n = 49 each, no overlap. Under this partial-volume object those disks are not three pure single-tissue ROIs: WM has 44 single-compartment voxels and 5 mixed with GM; GM has 4 single-compartment voxels and 45 mixed with CSF; CSF is 49/49 single-compartment. Public walkthrough numbers are fit-of-mean, not map-mean.
 
