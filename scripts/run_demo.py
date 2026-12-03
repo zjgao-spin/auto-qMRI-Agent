@@ -378,8 +378,9 @@ def main() -> int:
             "Official qMT nmae in metrics.json reports single-compartment white matter only "
             "(qMT_F_WM / qMT_kr_WM). Truth and error here use single-compartment voxels "
             "(including GM and CSF); mixed voxels are shown in gray and are not scored. "
-            "CSF F and kr are weakly constrained. Error colorbars are scaled for WM/GM "
-            "readability (F ±0.060; kr ±10 /s); CSF residuals may saturate."
+            "CSF F and kr are weakly constrained.\n"
+            "Error colorbars are scaled for WM/GM readability (F ±0.060; kr ±10 /s); "
+            "CSF residuals may saturate."
         )
         save_map_comparison(
             fig_dir / "qmt_maps.png",

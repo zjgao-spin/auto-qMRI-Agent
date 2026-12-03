@@ -1,4 +1,4 @@
-"""Colorbar tick and layout helpers must not auto-thin official steps."""
+"""Official colorbar tick steps and label formats for map comparison figures."""
 
 from __future__ import annotations
 
@@ -6,30 +6,63 @@ import matplotlib
 
 matplotlib.use("Agg")
 
-from auto_qmri.viz import _grid_figure_height, _sequential_ticks
+from auto_qmri.viz import (
+    _error_tick_labels,
+    _error_tick_values,
+    _figure_height,
+    _sequential_tick_labels,
+    _sequential_tick_values,
+)
 
 
-def test_t1_ticks_use_half_second_steps_through_four() -> None:
-    ticks = _sequential_ticks("T1 [s]", 0.0, 3.6)
-    assert 0.5 in ticks
-    assert 4.0 in ticks
-    assert len(ticks) == 9
+def test_t1_truth_ticks_and_labels() -> None:
+    ticks = _sequential_tick_values("T1 [s]", 0.0, 3.8)
+    labels = _sequential_tick_labels("T1 [s]", ticks)
+    assert ticks == [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+    assert labels == ["0.0", "0.5", "1.0", "1.5", "2.0", "2.5", "3.0", "3.5", "4.0"]
 
 
-def test_mtr_ticks_include_thirty_five() -> None:
-    ticks = _sequential_ticks("MTR [%]", 1.0, 34.2)
-    assert ticks[-1] == 35.0
-    assert ticks[1] == 5.0
+def test_t1_error_sparse_integers() -> None:
+    ticks = _error_tick_values("T1 [s]")
+    labels = _error_tick_labels("T1 [s]", ticks)
+    assert ticks == [-2.0, -1.0, 0.0, 1.0, 2.0]
+    assert labels == ["−2", "−1", "0", "1", "2"]
 
 
-def test_mtsat_ticks_include_top_window() -> None:
-    ticks = _sequential_ticks("MTsat [%]", 0.2, 1.75)
-    assert ticks[-1] == 1.75
-    assert 0.25 in ticks
+def test_t2_error_two_decimals() -> None:
+    ticks = _error_tick_values("T2 [s]")
+    labels = _error_tick_labels("T2 [s]", ticks)
+    assert 0.0 in ticks
+    assert labels[3] == "0.00"
 
 
-def test_figure_height_grows_with_legend_and_caption() -> None:
-    base = _grid_figure_height(6, legend=False, caption=False)
-    with_both = _grid_figure_height(6, legend=True, caption=True)
-    assert with_both > base
-    assert with_both == base + 0.48 + 0.52
+def test_mtr_and_mtsat_sequential_endpoints() -> None:
+    mtr = _sequential_tick_values("MTR [%]", 1.0, 34.0)
+    assert mtr[-1] == 35.0
+    mtsat = _sequential_tick_values("MTsat [%]", 0.25, 1.75)
+    labels = _sequential_tick_labels("MTsat [%]", mtsat)
+    assert mtsat[-1] == 1.75
+    assert labels[-1] == "1.75"
+    assert "1.50" in labels
+
+
+def test_qmt_f_three_decimal_steps() -> None:
+    ticks = _sequential_tick_values("qMT F", 0.0, 0.15)
+    labels = _sequential_tick_labels("qMT F", ticks)
+    assert labels[0] == "0.000"
+    assert labels[-1] == "0.150"
+    assert labels[1] == "0.025"
+
+
+def test_qmt_f_error_two_decimals() -> None:
+    ticks = _error_tick_values("qMT F")
+    labels = _error_tick_labels("qMT F", ticks)
+    assert labels == ["−0.06", "−0.04", "−0.02", "0.00", "0.02", "0.04", "0.06"]
+
+
+def test_figure_height_qmt_smaller_extra_than_maps() -> None:
+    maps_h = _figure_height(6, "maps", legend=True, caption=True)
+    qmt_h = _figure_height(3, "qmt", legend=True, caption=True)
+    assert maps_h > 16.8
+    assert qmt_h < maps_h / 1.8
+    assert qmt_h > 8.4
