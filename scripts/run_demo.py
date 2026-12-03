@@ -40,6 +40,8 @@ from auto_qmri.qmrlab.vfa_t1 import fit_vfa_t1
 from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences
 from auto_qmri.simulate_data import MPM_MT, MPM_PD, MPM_T1, design_mtr_mtsat, synthesize
 from auto_qmri.viz import (
+    MAPS_FIGURE_CAPTION,
+    QMT_FIGURE_CAPTION,
     save_compartment_geometry,
     save_map_comparison,
     save_wta_boundary_diagnostic,
@@ -100,8 +102,9 @@ def _brainweb_metrics_note(synthesis_meta: dict | None) -> str:
             "PD is compared to the linear PD design on the full brain mask. "
             "Mixed-voxel residuals versus winner-take-all paint are in "
             "brainweb_recovery.mixed_voxel_boundary and are boundary diagnostics, "
-            "not official nmae and not a fit failure. Map error panels blank mixed "
-            "voxels so cortical boundaries are not scored against WTA paint. "
+            "not official nmae and not a fit failure. Map truth and error panels "
+            "fill mixed voxels in gray (not scored) so cortical boundaries are not "
+            "read against WTA paint. "
             + common_tail
         )
     return (
@@ -363,6 +366,7 @@ def main() -> int:
                 sc_mask_bool,
                 full_brain,
             ],
+            figure_caption=MAPS_FIGURE_CAPTION,
         )
         f_err_sc = np.abs(
             (qmt_fit["F"] - lit["F"])[sc_mask_bool & np.isfinite(lit["F"])]
@@ -371,13 +375,7 @@ def main() -> int:
             float(np.percentile(f_err_sc, 99)) if f_err_sc.size else 0.04
         )
         f_error_clim = float(np.clip(f_error_clim, 0.025, 0.06))
-        qmt_caption = (
-            "Official qMT nmae in metrics.json reports single-compartment white matter only "
-            f"(qMT_F_WM / qMT_kr_WM). Truth and error here use single-compartment voxels; "
-            "mixed voxels are blank. CSF F and kr are weakly constrained. Error colorbars "
-            f"are scaled for WM/GM readability (F ±{f_error_clim:.3f}; kr ±10 /s); "
-            "CSF residuals may saturate."
-        )
+        qmt_caption = QMT_FIGURE_CAPTION
         save_map_comparison(
             fig_dir / "qmt_maps.png",
             [

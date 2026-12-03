@@ -36,7 +36,7 @@ QMRI_SHA256 = {
     "docs/demo_outputs/sequence_waveform.png": "9904b9d10e44d6b03acaae23617c82d39623fd288a3054f311369ce9aee82e6d",
     "docs/demo_outputs/method_schematic.png": "2fc31c4deff36b741fd93ba2b15bbb2c22b3420269785b289e1fccfe689bfa8f",
     "docs/demo_outputs/demo_overview.png": "3c0ab842e674c3bfdb6dd2bdb04e330669f75a8257e9b70ebef6be689f87609a",
-    "docs/demo_outputs/metrics.json": "4bb6159412881df989f1a0f1dbd4b64bbacaf8d26e596a1c1eb8f1751fef87e4",
+    "docs/demo_outputs/metrics.json": "aa2542e4a44b9b78bdd3c5626f6913a333fb95054cd64ddbfaabe272d0dbe78d",
 }
 
 

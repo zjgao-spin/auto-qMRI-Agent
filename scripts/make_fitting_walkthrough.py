@@ -49,6 +49,7 @@ from auto_qmri.brainweb_phantom import (
     mixed_compartment_mask,
     single_compartment_mask,
 )
+from auto_qmri.viz import NOT_SCORED_GRAY_UINT8
 from auto_qmri.qmrlab.mt_ratio import fit_mtr
 from auto_qmri.qmrlab.mt_sat import fit_mtsat
 from auto_qmri.qmrlab.qmt_spgr import T2F_DEFAULT, T2R_DEFAULT, _fit_voxel
@@ -663,11 +664,16 @@ def colorize(
     span = max(vmax - vmin, 1e-12)
     norm = np.clip((data - vmin) / span, 0.0, 1.0)
     rgb = (colormaps[cmap_name](norm)[..., :3] * 255.0).astype(np.uint8)
-    hide = mask <= 0
+    brain = mask > 0
     if active_mask is not None:
-        hide = hide | ~np.asarray(active_mask, dtype=bool)
-    rgb[hide] = 255
-    rgb[~np.isfinite(data)] = 255
+        active = np.asarray(active_mask, dtype=bool)
+        not_scored = brain & ~active
+        rgb[not_scored] = NOT_SCORED_GRAY_UINT8
+        rgb[~brain] = 255
+        rgb[brain & ~not_scored & ~np.isfinite(data)] = 255
+    else:
+        rgb[~brain] = 255
+        rgb[~np.isfinite(data)] = 255
     return rgb
 
 
@@ -687,11 +693,16 @@ def colorize_error(
     clim = max(float(clim), 1e-12)
     norm = np.clip((data + clim) / (2.0 * clim), 0.0, 1.0)
     rgb = (colormaps["coolwarm"](norm)[..., :3] * 255.0).astype(np.uint8)
-    hide = mask <= 0
+    brain = mask > 0
     if active_mask is not None:
-        hide = hide | ~np.asarray(active_mask, dtype=bool)
-    rgb[hide] = 255
-    rgb[~np.isfinite(data)] = 255
+        active = np.asarray(active_mask, dtype=bool)
+        not_scored = brain & ~active
+        rgb[not_scored] = NOT_SCORED_GRAY_UINT8
+        rgb[~brain] = 255
+        rgb[brain & ~not_scored & ~np.isfinite(data)] = 255
+    else:
+        rgb[~brain] = 255
+        rgb[~np.isfinite(data)] = 255
     return rgb
 
 
@@ -1604,14 +1615,15 @@ def build_frames(
         compare = (mask > 0) & np.asarray(sc_mask, dtype=bool)
 
     recovery_caption = (
-        "Truth and error use single-compartment literature parameters; mixed voxels are blank "
-        "and must not be read as recovery error or fit failure. Fit panels use the full brain mask."
+        "Truth and error use single-compartment literature parameters; mixed voxels are "
+        "filled in gray (not scored) and must not be read as recovery error or fit failure. "
+        "Fit panels use the full brain mask."
     )
     qmt_recovery_caption = (
         recovery_caption
         + " Official qMT nmae still reports single-compartment white matter only "
         "(qMT_F_WM / qMT_kr_WM). CSF F and kr are weakly constrained. Error colorbars are "
-        "fixed at F ±0.06 and kr ±10 /s; CSF residuals may saturate."
+        "fixed at F ±0.060 and kr ±10 /s; CSF residuals may saturate."
     )
 
     def pack(title, caption, footer, left, right, duration, key):
