@@ -41,6 +41,7 @@ from auto_qmri.sequences.pypulseq_protocols import build_demo_sequences
 from auto_qmri.simulate_data import MPM_MT, MPM_PD, MPM_T1, design_mtr_mtsat, synthesize
 from auto_qmri.viz import (
     MAPS_FIGURE_CAPTION,
+    QMT_FIGURE_CAPTION,
     save_compartment_geometry,
     save_map_comparison,
     save_wta_boundary_diagnostic,
@@ -374,14 +375,7 @@ def main() -> int:
             float(np.percentile(f_err_sc, 99)) if f_err_sc.size else 0.04
         )
         f_error_clim = float(np.clip(f_error_clim, 0.025, 0.06))
-        qmt_caption = (
-            "Official qMT nmae in metrics.json reports single-compartment white matter only "
-            "(qMT_F_WM / qMT_kr_WM). Truth and error here use single-compartment voxels "
-            "(including GM and CSF); mixed voxels are shown in gray and are not scored. "
-            "CSF F and kr are weakly constrained.\n"
-            "Error colorbars are scaled for WM/GM readability (F ±0.060; kr ±10 /s); "
-            "CSF residuals may saturate."
-        )
+        qmt_caption = QMT_FIGURE_CAPTION
         save_map_comparison(
             fig_dir / "qmt_maps.png",
             [

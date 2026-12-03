@@ -60,6 +60,20 @@ def test_qmt_f_error_two_decimals() -> None:
     assert labels == ["−0.06", "−0.04", "−0.02", "0.00", "0.02", "0.04", "0.06"]
 
 
+def test_qmt_kr_error_integer_tick_labels() -> None:
+    ticks = _error_tick_values("qMT kr [1/s]")
+    labels = _error_tick_labels("qMT kr [1/s]", ticks)
+    assert labels == ["−10", "−5", "0", "5", "10"]
+
+
+def test_qmt_figure_caption_three_lines() -> None:
+    from auto_qmri.viz import QMT_FIGURE_CAPTION
+
+    lines = [ln for ln in QMT_FIGURE_CAPTION.strip().split("\n") if ln.strip()]
+    assert len(lines) == 3
+    assert "F ±0.060" in lines[2]
+
+
 def test_figure_height_qmt_smaller_extra_than_maps() -> None:
     maps_h = _figure_height(6, "maps", legend=True, caption=True)
     qmt_h = _figure_height(3, "qmt", legend=True, caption=True)

@@ -19,6 +19,14 @@ MAPS_FIGURE_CAPTION = (
     "single-compartment only. PD and MTV use the full brain mask. The fit column is "
     "the full brain, including effective parameters at mixed voxels."
 )
+QMT_FIGURE_CAPTION = (
+    "Official qMT nmae in metrics.json reports single-compartment white matter only "
+    "(qMT_F_WM / qMT_kr_WM).\n"
+    "Truth and error here use single-compartment voxels (including GM and CSF); "
+    "mixed voxels are shown in gray and are not scored. CSF F and kr are weakly constrained.\n"
+    "Error colorbars are scaled for WM/GM readability (F ±0.060; kr ±10 /s); "
+    "CSF residuals may saturate."
+)
 
 _OFFICIAL_GRID_ROW_IN = 2.8
 _LEGEND_RESERVE_IN = 0.48
@@ -31,7 +39,9 @@ _OFFICIAL_SUBPLOT_RIGHT = 0.94
 _OFFICIAL_SUBPLOT_HSPACE = 0.18786330542621255
 _OFFICIAL_SUBPLOT_WSPACE = 0.26730310262529866
 _QMT_CAPTION_FRAC = 0.05
+_QMT_MULTILINE_CAPTION_RESERVE_IN = 0.58
 _QMT_TOP_FRAC = 0.98
+_OFFICIAL_SUBPLOT_RIGHT_QMT = 0.966111111111111
 _COLORBAR_FRACTION = 0.042
 _COLORBAR_PAD = 0.05
 
@@ -66,13 +76,19 @@ def _figure_height(
     caption: bool,
 ) -> float:
     grid_h = _OFFICIAL_GRID_ROW_IN * n
+    if profile == "qmt":
+        grid_span = (_QMT_TOP_FRAC - _QMT_CAPTION_FRAC) * grid_h
+        top_trim = (1.0 - _QMT_TOP_FRAC) * grid_h + (_LEGEND_RESERVE_IN if legend else 0.0)
+        bottom_trim = (
+            _QMT_MULTILINE_CAPTION_RESERVE_IN if caption else _QMT_CAPTION_FRAC * grid_h
+        )
+        return grid_span + top_trim + bottom_trim
     extra = 0.0
     if legend:
         extra += _LEGEND_RESERVE_IN
-    if caption and profile == "maps":
+    if caption:
         extra += _MAPS_CAPTION_RESERVE_IN
-    if profile == "maps":
-        extra += _MAPS_COLORBAR_RESERVE_IN
+    extra += _MAPS_COLORBAR_RESERVE_IN
     return grid_h + extra
 
 
@@ -87,9 +103,22 @@ def _apply_grid_margins(
     grid_h = _OFFICIAL_GRID_ROW_IN * n
     fig_h = _figure_height(n, profile, legend=legend, caption=caption)
     if profile == "qmt":
-        bottom_in = _QMT_CAPTION_FRAC * grid_h
-        top_in = (1.0 - _QMT_TOP_FRAC) * grid_h + (_LEGEND_RESERVE_IN if legend else 0.0)
+        fig_right = _OFFICIAL_SUBPLOT_RIGHT_QMT
+        bottom_frac = (
+            _QMT_MULTILINE_CAPTION_RESERVE_IN / fig_h
+            if caption
+            else _QMT_CAPTION_FRAC * grid_h / fig_h
+        )
+        top_trim = (1.0 - _QMT_TOP_FRAC) * grid_h + (_LEGEND_RESERVE_IN if legend else 0.0)
+        top_frac = 1.0 - top_trim / fig_h
+        fig.subplots_adjust(
+            left=_OFFICIAL_SUBPLOT_LEFT,
+            right=fig_right,
+        )
+        fig.tight_layout(rect=(0.0, bottom_frac, 1.0, top_frac))
+        return
     else:
+        fig_right = _OFFICIAL_SUBPLOT_RIGHT
         bottom_in = grid_h * _OFFICIAL_MARGIN_BOTTOM_FRAC
         top_in = grid_h * _OFFICIAL_MARGIN_TOP_FRAC
         if caption:
@@ -99,7 +128,7 @@ def _apply_grid_margins(
         top_in += _MAPS_COLORBAR_RESERVE_IN
     fig.subplots_adjust(
         left=_OFFICIAL_SUBPLOT_LEFT,
-        right=_OFFICIAL_SUBPLOT_RIGHT,
+        right=fig_right,
         bottom=bottom_in / fig_h,
         top=1.0 - top_in / fig_h,
         hspace=_OFFICIAL_SUBPLOT_HSPACE,
@@ -107,11 +136,49 @@ def _apply_grid_margins(
     )
 
 
+def _place_figure_caption(
+    fig: plt.Figure,
+    caption: str,
+    profile: Literal["maps", "qmt"],
+    fig_h: float,
+) -> None:
+    lines = [line.strip() for line in caption.strip().split("\n") if line.strip()]
+    if not lines:
+        return
+    if profile == "qmt":
+        line_step = 0.024 / fig_h
+        y0 = 0.01
+        for i, line in enumerate(lines):
+            fig.text(
+                0.5,
+                y0 + i * line_step,
+                line,
+                ha="center",
+                va="bottom",
+                fontsize=6.75,
+            )
+        return
+    fig.text(
+        0.5,
+        (_MAPS_CAPTION_RESERVE_IN * 0.2) / fig_h,
+        caption,
+        ha="center",
+        va="bottom",
+        fontsize=8,
+        wrap=True,
+    )
+
+
 def _minus(v: float) -> str:
     if v < 0:
-        return f"−{abs(v)}"
-    if v == 0:
+        av = abs(v)
+        if abs(av - round(av)) < 1e-6:
+            return f"−{int(round(av))}"
+        return f"−{av}"
+    if abs(v) < 1e-12:
         return "0"
+    if abs(v - round(v)) < 1e-6:
+        return str(int(round(v)))
     return str(v)
 
 
@@ -347,20 +414,7 @@ def save_map_comparison(
         )
     _apply_grid_margins(fig, n, profile, legend=show_not_scored_legend, caption=bool(caption))
     if caption:
-        caption_y = (
-            (_MAPS_CAPTION_RESERVE_IN * 0.2) / fig_h
-            if profile == "maps"
-            else (_QMT_CAPTION_FRAC * _OFFICIAL_GRID_ROW_IN * n * 0.35) / fig_h
-        )
-        fig.text(
-            0.5,
-            caption_y,
-            caption,
-            ha="center",
-            va="bottom",
-            fontsize=8,
-            wrap="\n" not in caption,
-        )
+        _place_figure_caption(fig, caption, profile, fig_h)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=120, bbox_inches=None)
     plt.close(fig)
