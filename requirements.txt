@@ -6,3 +6,5 @@ scipy==1.18.1
 matplotlib==3.11.2
 # Radial teaching path only. Cartesian FFT recon does not call it.
 finufft==2.6.0
+# Optional unofficial RRSG brain reader. Cartesian and BrainWeb paths do not import it.
+h5py==3.14.0

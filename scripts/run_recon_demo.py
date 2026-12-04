@@ -6,10 +6,13 @@ is not a brain. ``--phantom brainweb`` writes a separate figure for BrainWeb
 subject 04, mid-axial z=182, on the processed even grid. ``--phantom
 brainweb-tikhonov`` writes the identity-Tikhonov comparison on that same
 Cartesian acquisition. ``--phantom brainweb-radial`` samples that same
-Ernst-weighted object on golden-angle spokes and reconstructs it. None of
-these runs overwrite the qMRI hero files. The slice is not in-vivo and not
-a patient. None of these runs is a reproduction of Pruessmann et al.,
-MRM 2001, or of Maier et al., MRM 2021.
+Ernst-weighted object on golden-angle spokes and reconstructs it.
+``--phantom rrsg-brain`` reads the public RRSG radial brain HDF5 when that
+file is already on disk. That file has no ground truth. It is an unofficial
+second test object, not a BrainWeb replacement, and not a reproduction of
+Pruessmann et al., MRM 2001, of Maier et al., MRM 2021, or of the RRSG
+challenge. None of these runs overwrite the qMRI hero files. The BrainWeb
+slice is not in-vivo and not a patient.
 """
 
 from __future__ import annotations
@@ -32,6 +35,13 @@ from auto_qmri.recon.brainweb_cgsense import (
 )
 from auto_qmri.recon.brainweb_radial import brainweb_radial_document, run_brainweb_radial
 from auto_qmri.recon.cgsense import metrics_document, run_cartesian_cgsense
+from auto_qmri.recon.rrsg_brain import (
+    FILE_MD5,
+    FILE_URL,
+    rrsg_brain_document,
+    run_rrsg_brain,
+    write_rrsg_brain_figure,
+)
 from auto_qmri.recon.figures import (
     write_cgsense_figure,
     write_radial_brainweb_figure,
@@ -43,14 +53,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--phantom",
-        choices=("disk", "brainweb", "brainweb-tikhonov", "brainweb-radial"),
+        choices=("disk", "brainweb", "brainweb-tikhonov", "brainweb-radial", "rrsg-brain"),
         default="disk",
         help=(
             "disk: circular WM/GM/CSF phantom. "
             "brainweb: subject 04, z=182, unregularized Cartesian. "
             "brainweb-tikhonov: identity Tikhonov on that Cartesian acquisition. "
-            "brainweb-radial: golden-angle spokes on that same Ernst image."
+            "brainweb-radial: golden-angle spokes on that same Ernst image. "
+            "rrsg-brain: unofficial RRSG radial brain file, if it has been fetched."
         ),
+    )
+    parser.add_argument(
+        "--h5",
+        type=Path,
+        default=ROOT / "data" / "rrsg" / "rawdata_brain_radial_96proj_12ch.h5",
+        help="RRSG brain HDF5 used only by --phantom rrsg-brain",
     )
     parser.add_argument(
         "--out",
@@ -108,6 +125,34 @@ def main() -> int:
                 iteration=document["cg"]["recorded_iteration"],
                 residual=document["cg"]["relative_residual"],
                 **nrmse,
+            )
+        )
+        json_path.write_text(json.dumps(document, indent=2) + "\n")
+        print(f"wrote {figure_path}")
+        print(f"wrote {json_path}")
+        return 0
+    elif args.phantom == "rrsg-brain":
+        if not args.h5.is_file():
+            print(
+                f"The RRSG brain file is not at {args.h5}.\n"
+                "Fetch it with: python scripts/fetch_rrsg_brain.py\n"
+                f"URL: {FILE_URL}\n"
+                f"md5: {FILE_MD5}\n"
+                "This command does not download the file."
+            )
+            return 2
+        result = run_rrsg_brain(args.h5)
+        document = rrsg_brain_document(result)
+        json_path = args.out / "recon_rrsg_brain.json"
+        figure_path = args.out / "recon_rrsg_brain.png"
+        write_rrsg_brain_figure(figure_path, result, document)
+        print(
+            "unofficial RRSG brain  iteration {iteration}  "
+            "hit tolerance {hit}  residual {residual:.6e}  "
+            "no ground truth  no NRMSE".format(
+                iteration=document["cg"]["recorded_iteration"],
+                hit=document["cg"]["hit_tolerance"],
+                residual=document["cg"]["relative_residual"],
             )
         )
         json_path.write_text(json.dumps(document, indent=2) + "\n")
