@@ -39,8 +39,11 @@ def comparison():
 
 
 def _close(fresh: float, committed: float) -> None:
-    # Residuals sit near 1e-9. NRMSE sits near 1e-2. The kernel gap called out
-    # on the unregularized path is far below either tolerance.
+    # Residuals sit near 1e-9. NRMSE sits near 1e-2. Both paths have hit the
+    # residual tolerance, so a cross-runner gap is a last bit: one GitHub-hosted
+    # recompute of the unregularized NRMSE differed by 1e-17. That is below
+    # either tolerance. The documentation quotes the recorded digits, not
+    # json.dumps of the fresh value.
     tol = 1e-18 if abs(committed) < 1e-6 else 1e-12
     assert abs(fresh - committed) <= tol
 
@@ -120,14 +123,28 @@ def test_tikhonov_record_matches_the_same_acquisition(comparison):
 
 def test_documentation_states_the_mismatches_and_keeps_official_nmae_separate(comparison):
     fresh = brainweb_tikhonov_document(comparison)
+    committed = json.loads(RECORD.read_text())
     reconstruction = (ROOT / "docs" / "reconstruction.md").read_text()
     section = reconstruction.split("### Identity Tikhonov on the same BrainWeb slice", 1)[1]
-    section = section.split("## Phantom parameters", 1)[0]
+    section = section.split("### Radial sampling on the same BrainWeb slice", 1)[0]
     disk = reconstruction.split("## Reconstruction", 1)[1].split("### BrainWeb hero slice", 1)[0]
     assert "semi-convergent" in disk
     assert "not a measurement on the BrainWeb 216×180 grid" in disk
     for phrase in fresh["mismatches"]:
         assert phrase in section
+    recorded_unreg = committed["unregularized"]["nrmse_magnitude_inside_brain"]
+    recorded_tik = committed["tikhonov"]["nrmse_magnitude_inside_brain"]
+    # Recorded digits. A later runner's last bits are not written back here.
+    assert recorded_unreg == 0.021831810735084306
+    assert recorded_tik == 0.021778424124173714
+    for got, stored in (
+        (fresh["unregularized"]["nrmse_magnitude_inside_brain"], recorded_unreg),
+        (fresh["tikhonov"]["nrmse_magnitude_inside_brain"], recorded_tik),
+        (fresh["unregularized"]["relative_residual"], committed["unregularized"]["relative_residual"]),
+        (fresh["tikhonov"]["relative_residual"], committed["tikhonov"]["relative_residual"]),
+    ):
+        _close(got, stored)
+        assert json.dumps(float(stored)) in section
     for phrase in (
         "partial-volume-freeze.md",
         FREEZE_SHA256,
@@ -136,15 +153,22 @@ def test_documentation_states_the_mismatches_and_keeps_official_nmae_separate(co
         "winner-take-all",
         "5e-4",
         "0.0005",
-        json.dumps(fresh["unregularized"]["nrmse_magnitude_inside_brain"]),
-        json.dumps(fresh["tikhonov"]["nrmse_magnitude_inside_brain"]),
-        json.dumps(fresh["unregularized"]["relative_residual"]),
-        json.dumps(fresh["tikhonov"]["relative_residual"]),
+        "not a cross-runner identity",
+        "0.021831810735084296",
+        "1e-17",
+        "1e-12",
+        "1e-18",
+        "The recorded digits are not replaced by the recompute.",
         "has not been measured on this BrainWeb 216×180 grid",
         "docs/demo_outputs/recon_cgsense_brainweb_tikhonov.json",
         "docs/demo_outputs/recon_cgsense_brainweb_tikhonov.png",
     ):
         assert phrase in section
+    assert f"{recorded_unreg:.4f}" == "0.0218"
+    assert f"{recorded_tik:.4f}" == "0.0218"
+    assert f"{float(fresh['unregularized']['nrmse_magnitude_inside_brain']):.4f}" == "0.0218"
+    assert f"{float(fresh['tikhonov']['nrmse_magnitude_inside_brain']):.4f}" == "0.0218"
+    assert "0.0218" in section
     assert "Choosing λ" in section
     assert "stopping rule" in section.lower() or "Stopping rule" in section
     later = (ROOT / "docs" / "next-increments.md").read_text()

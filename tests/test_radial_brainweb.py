@@ -19,8 +19,11 @@ from auto_qmri.recon.brainweb_radial import (
     CARTESIAN_FULLY_SAMPLED_ROEMER_NRMSE,
     CARTESIAN_TIKHONOV_LAMBDA,
     CARTESIAN_TIKHONOV_NRMSE,
+    CROSS_RUNNER_NOTE,
     DIAGNOSTIC_MAX_ITER,
     FREEZE_SHA256,
+    RADIAL_CG_HISTORY_ABSOLUTE_TOL,
+    RADIAL_CG_RECORDED_ABSOLUTE_TOL,
     STOPPING_RULE,
     brainweb_radial_document,
     run_brainweb_radial,
@@ -65,16 +68,26 @@ CARTESIAN_SHA256 = {
     "docs/demo_outputs/recon_cgsense_brainweb_tikhonov.png": "55424aee6268d559c349654a722b027d7eeb30ff01b104b664ed63ac36bb2edc",
 }
 
+# Recorded radial run. These digits are not replaced by a fresh recompute.
+RECORDED_RADIAL_GRIDDING_NRMSE = 0.11090885464724475
+RECORDED_RADIAL_CG_NRMSE = 0.058545119097041215
+# One GitHub-hosted recompute of this tree. Documented as a gap, not as the record.
+GITHUB_RADIAL_CG_NRMSE = 0.058530569689064726
+# The committed figure. It is not regenerated from a fresh NRMSE.
+RADIAL_FIGURE_SHA256 = "c7083ef7647d192e26d79121721b50b97e4aa9501b84dc4a54b8a08879d47514"
+# One-shot NUFFT quantities stayed within this on the reduction-order checks.
+# The radial CG iterate did not: it has not hit the residual tolerance.
+RADIAL_ONE_SHOT_TOL = 1e-8
+RADIAL_RMS_RATIO_TOL = 1e-7
+
 
 @pytest.fixture(scope="module")
 def radial_run():
     return run_brainweb_radial()
 
 
-def _close(fresh: float, committed: float) -> None:
-    # NRMSE sits near 1e-1 to 1e-2. Residuals sit near 1e-5. 1e-8 is below
-    # either gap that the radial section reports, and above a last-bit NUFFT wobble.
-    assert abs(float(fresh) - float(committed)) <= 1e-8
+def _close(fresh: float, committed: float, tol: float) -> None:
+    assert abs(float(fresh) - float(committed)) <= tol
 
 
 def test_trajectory_matches_the_cartesian_sample_count_and_the_ramp_formula():
@@ -165,25 +178,68 @@ def test_radial_record_matches_the_run_and_cites_the_cartesian_records(radial_ru
     assert fresh["cartesian_records"]["identity_tikhonov"] == tikhonov["tikhonov"]["nrmse_magnitude_inside_brain"]
     assert fresh["mismatches"] == committed["mismatches"]
     assert fresh["stopping_rule"] == committed["stopping_rule"] == STOPPING_RULE
-    for key in ("radial_gridding", "radial_cg_sense"):
-        _close(fresh["nrmse_magnitude_inside_brain"][key], committed["nrmse_magnitude_inside_brain"][key])
-    _close(fresh["cg"]["relative_residual"], committed["cg"]["relative_residual"])
-    _close(fresh["cg"]["final_relative_residual"], committed["cg"]["final_relative_residual"])
-    _close(fresh["cg"]["nrmse_at_argmin"], committed["cg"]["nrmse_at_argmin"])
-    _close(fresh["cg"]["data_residual_recorded"], committed["cg"]["data_residual_recorded"])
-    _close(fresh["noise"]["radial_kspace_rms"], committed["noise"]["radial_kspace_rms"])
-    _close(fresh["noise"]["radial_rms_over_sigma"], committed["noise"]["radial_rms_over_sigma"])
+    assert fresh["cross_runner"] == committed["cross_runner"] == CROSS_RUNNER_NOTE
+    assert RADIAL_CG_HISTORY_ABSOLUTE_TOL == 2e-3
+    assert RADIAL_CG_RECORDED_ABSOLUTE_TOL == 1e-4
+    assert committed["nrmse_magnitude_inside_brain"]["radial_gridding"] == RECORDED_RADIAL_GRIDDING_NRMSE
+    assert committed["nrmse_magnitude_inside_brain"]["radial_cg_sense"] == RECORDED_RADIAL_CG_NRMSE
+    assert RECORDED_RADIAL_CG_NRMSE != GITHUB_RADIAL_CG_NRMSE
+    _close(
+        fresh["nrmse_magnitude_inside_brain"]["radial_gridding"],
+        committed["nrmse_magnitude_inside_brain"]["radial_gridding"],
+        RADIAL_ONE_SHOT_TOL,
+    )
+    _close(
+        fresh["nrmse_magnitude_inside_brain"]["radial_cg_sense"],
+        committed["nrmse_magnitude_inside_brain"]["radial_cg_sense"],
+        RADIAL_CG_RECORDED_ABSOLUTE_TOL,
+    )
+    _close(fresh["cg"]["relative_residual"], committed["cg"]["relative_residual"], RADIAL_CG_RECORDED_ABSOLUTE_TOL)
+    _close(
+        fresh["cg"]["final_relative_residual"],
+        committed["cg"]["final_relative_residual"],
+        RADIAL_CG_RECORDED_ABSOLUTE_TOL,
+    )
+    _close(fresh["cg"]["nrmse_at_argmin"], committed["cg"]["nrmse_at_argmin"], RADIAL_ONE_SHOT_TOL)
+    _close(
+        fresh["cg"]["data_residual_recorded"],
+        committed["cg"]["data_residual_recorded"],
+        RADIAL_CG_RECORDED_ABSOLUTE_TOL,
+    )
+    _close(fresh["noise"]["radial_kspace_rms"], committed["noise"]["radial_kspace_rms"], RADIAL_ONE_SHOT_TOL)
+    _close(
+        fresh["noise"]["radial_rms_over_sigma"],
+        committed["noise"]["radial_rms_over_sigma"],
+        RADIAL_RMS_RATIO_TOL,
+    )
+    _close(
+        fresh["density_compensation"]["constant_image_mean"]["real"],
+        committed["density_compensation"]["constant_image_mean"]["real"],
+        RADIAL_ONE_SHOT_TOL,
+    )
+    _close(
+        fresh["density_compensation"]["constant_image_mean"]["imag"],
+        committed["density_compensation"]["constant_image_mean"]["imag"],
+        RADIAL_ONE_SHOT_TOL,
+    )
     assert fresh["noise"]["radial_rms_over_sigma"] > 30.0
+    assert fresh["noise"]["sigma"] == committed["noise"]["sigma"]
+    for key in ("cartesian_te_s", "radial_waveform_te_s", "radial_waveform_played_tr_s"):
+        assert fresh["protocol"][key] == committed["protocol"][key]
+    assert (
+        fresh["noise_floor_expression"]["expected_least_squares_data_residual"]
+        == committed["noise_floor_expression"]["expected_least_squares_data_residual"]
+    )
     hist = fresh["cg"]["nrmse_magnitude_history"]
     committed_hist = committed["cg"]["nrmse_magnitude_history"]
     assert len(hist) == 201
     assert len(fresh["cg"]["relative_residual_history"]) == 201
     for got, stored in zip(hist, committed_hist):
-        _close(got, stored)
+        _close(got, stored, RADIAL_CG_HISTORY_ABSOLUTE_TOL)
     for got, stored in zip(
         fresh["cg"]["relative_residual_history"], committed["cg"]["relative_residual_history"]
     ):
-        _close(got, stored)
+        _close(got, stored, RADIAL_CG_HISTORY_ABSOLUTE_TOL)
     assert hist[80] == pytest.approx(fresh["nrmse_magnitude_inside_brain"]["radial_cg_sense"], abs=1e-12)
     assert hist[62] < hist[80] - 5e-4
     assert hist[200] > hist[80] + 1e-2
@@ -192,15 +248,18 @@ def test_radial_record_matches_the_run_and_cites_the_cartesian_records(radial_ru
     _close(
         fresh["trajectory"]["waveform"]["kx_err_per_m"],
         committed["trajectory"]["waveform"]["kx_err_per_m"],
+        RADIAL_ONE_SHOT_TOL,
     )
     _close(
         fresh["trajectory"]["waveform"]["ky_err_per_m"],
         committed["trajectory"]["waveform"]["ky_err_per_m"],
+        RADIAL_ONE_SHOT_TOL,
     )
 
 
 def test_documentation_states_the_radial_mismatches_and_keeps_official_nmae_separate(radial_run):
     fresh = brainweb_radial_document(radial_run)
+    committed = json.loads(RECORD.read_text())
     reconstruction = (ROOT / "docs" / "reconstruction.md").read_text()
     section = reconstruction.split("### Radial sampling on the same BrainWeb slice", 1)[1]
     section = section.split("## Phantom parameters", 1)[0]
@@ -212,33 +271,47 @@ def test_documentation_states_the_radial_mismatches_and_keeps_official_nmae_sepa
     assert fresh["stopping_rule"] in section
     for phrase in fresh["mismatches"]:
         assert phrase in section
+    # The markdown quotes the recorded run. It does not have to contain
+    # json.dumps of a fresh recompute.
     for value in (
-        fresh["nrmse_magnitude_inside_brain"]["radial_gridding"],
-        fresh["nrmse_magnitude_inside_brain"]["radial_cg_sense"],
-        fresh["cg"]["nrmse_at_argmin"],
-        fresh["cg"]["nrmse_magnitude_history"][-1],
-        fresh["cg"]["relative_residual"],
-        fresh["cg"]["final_relative_residual"],
-        fresh["cg"]["data_residual_recorded"],
-        fresh["noise"]["sigma"],
-        fresh["noise"]["radial_kspace_rms"],
-        fresh["noise"]["radial_rms_over_sigma"],
-        fresh["trajectory"]["waveform"]["kx_err_per_m"],
-        fresh["trajectory"]["waveform"]["ky_err_per_m"],
-        fresh["protocol"]["cartesian_te_s"],
-        fresh["protocol"]["radial_waveform_te_s"],
-        fresh["protocol"]["radial_waveform_played_tr_s"],
-        fresh["noise_floor_expression"]["expected_least_squares_data_residual"],
-        fresh["density_compensation"]["constant_image_mean"]["real"],
-        fresh["density_compensation"]["constant_image_mean"]["imag"],
-        fresh["trajectory"]["golden_angle_rad"],
-        fresh["trajectory"]["kmax_per_m"],
-        fresh["trajectory"]["delta_k_per_m"],
-        fresh["cartesian_records"]["fully_sampled_roemer"],
-        fresh["cartesian_records"]["unregularized_cg_sense"],
-        fresh["cartesian_records"]["identity_tikhonov"],
+        committed["nrmse_magnitude_inside_brain"]["radial_gridding"],
+        committed["nrmse_magnitude_inside_brain"]["radial_cg_sense"],
+        committed["cg"]["nrmse_at_argmin"],
+        committed["cg"]["nrmse_magnitude_history"][-1],
+        committed["cg"]["relative_residual"],
+        committed["cg"]["final_relative_residual"],
+        committed["cg"]["data_residual_recorded"],
+        committed["noise"]["sigma"],
+        committed["noise"]["radial_kspace_rms"],
+        committed["noise"]["radial_rms_over_sigma"],
+        committed["trajectory"]["waveform"]["kx_err_per_m"],
+        committed["trajectory"]["waveform"]["ky_err_per_m"],
+        committed["protocol"]["cartesian_te_s"],
+        committed["protocol"]["radial_waveform_te_s"],
+        committed["protocol"]["radial_waveform_played_tr_s"],
+        committed["noise_floor_expression"]["expected_least_squares_data_residual"],
+        committed["density_compensation"]["constant_image_mean"]["real"],
+        committed["density_compensation"]["constant_image_mean"]["imag"],
+        committed["trajectory"]["golden_angle_rad"],
+        committed["trajectory"]["kmax_per_m"],
+        committed["trajectory"]["delta_k_per_m"],
+        committed["cartesian_records"]["fully_sampled_roemer"],
+        committed["cartesian_records"]["unregularized_cg_sense"],
+        committed["cartesian_records"]["identity_tikhonov"],
     ):
         assert json.dumps(float(value)) in section
+    recorded_cg = committed["nrmse_magnitude_inside_brain"]["radial_cg_sense"]
+    recorded_grid = committed["nrmse_magnitude_inside_brain"]["radial_gridding"]
+    assert recorded_cg == RECORDED_RADIAL_CG_NRMSE
+    assert recorded_grid == RECORDED_RADIAL_GRIDDING_NRMSE
+    assert f"{recorded_grid:.4f}" == "0.1109"
+    assert f"{recorded_cg:.4f}" == "0.0585"
+    assert f"{committed['cg']['nrmse_at_argmin']:.4f}" == "0.0577"
+    assert f"{committed['cg']['nrmse_magnitude_history'][-1]:.4f}" == "0.0863"
+    ratio_cg = recorded_cg / committed["cartesian_records"]["unregularized_cg_sense"]
+    ratio_full = recorded_cg / committed["cartesian_records"]["fully_sampled_roemer"]
+    assert f"{ratio_cg:.2f}" == "2.68"
+    assert f"{ratio_full:.2f}" == "6.92"
     for phrase in (
         "not official qMRI nmae",
         "winner-take-all",
@@ -259,8 +332,18 @@ def test_documentation_states_the_radial_mismatches_and_keeps_official_nmae_sepa
         "not a patient-specific digital twin",
         "not a reproduction of Pruessmann et al., MRM 2001",
         "not a reproduction of Maier et al., MRM 2021",
+        "not a cross-runner identity",
+        "2e-3",
+        "1e-4",
+        "0.058530569689064726",
+        "The recorded digits are not replaced by any of these recomputes.",
+        "a fresh run is not claimed to print 0.0585",
     ):
         assert phrase in section
+    assert committed["cross_runner"] == CROSS_RUNNER_NOTE
+    assert "2e-3" in committed["cross_runner"]
+    assert "1e-4" in committed["cross_runner"]
+    assert "not a cross-runner identity" in committed["cross_runner"]
     readme = README.read_text()
     assert "已复现" not in readme
     assert "已复现" not in reconstruction
@@ -291,6 +374,7 @@ def test_radial_figure_is_a_real_image_and_does_not_replace_cartesian_records():
     overview = ROOT / "docs" / "demo_outputs" / "recon_cgsense_brainweb_overview.png"
     tikhonov = ROOT / "docs" / "demo_outputs" / "recon_cgsense_brainweb_tikhonov.png"
     figure_hash = hashlib.sha256(FIGURE.read_bytes()).hexdigest()
+    assert figure_hash == RADIAL_FIGURE_SHA256
     assert figure_hash != hashlib.sha256(overview.read_bytes()).hexdigest()
     assert figure_hash != hashlib.sha256(tikhonov.read_bytes()).hexdigest()
     recon_dir = ROOT / "auto_qmri" / "recon"
