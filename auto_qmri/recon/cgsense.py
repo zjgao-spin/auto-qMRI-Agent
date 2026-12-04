@@ -3,7 +3,9 @@
 The iteration is the conjugate-gradient solution of the SENSE normal equations
 (Pruessmann et al., MRM 2001) for a uniform Cartesian grid and known coil
 maps. Samples already lie on the FFT grid, so there is no gridding step and
-no density-compensation weight. There is no Tikhonov term.
+no density-compensation weight. The disk demo passes no Tikhonov term.
+``cg_sense(..., tikhonov=λ)`` adds λI for the BrainWeb comparison. That
+comparison is not this disk path.
 
 This is not a reproduction of that paper, and it is not a reproduction of
 Maier et al., MRM 2021, who revisited the same algorithm on radial in-vivo
@@ -173,46 +175,95 @@ def cg_sense(
     *,
     max_iter: int = 80,
     tol: float = 1e-8,
-) -> Tuple[np.ndarray, Dict[str, float]]:
-    """Solve E^H E x = E^H y by conjugate gradients, starting at zero.
+    tikhonov: float = 0.0,
+    record_history: bool = False,
+    reference: np.ndarray | None = None,
+    reference_mask: np.ndarray | None = None,
+) -> Tuple[np.ndarray, Dict[str, object]]:
+    """Solve (E^H E + λ I) x = E^H y by conjugate gradients, starting at zero.
 
-    No Tikhonov term and no preconditioner. ``tol`` is on the residual norm
-    relative to ``||E^H y||``. The residual is the normal-equation residual,
-    not the image error against the phantom.
+    ``tikhonov`` is λ. The default λ = 0 is E^H E x = E^H y, with the same
+    arithmetic as before this argument existed. There is no preconditioner.
+    ``tol`` is on the normal-equation residual relative to ``||E^H y||``.
+    That residual is not the image error against the phantom.
+
+    λ multiplies the identity in image space. It is the diagonal term in
+    Maier et al., MRM 2021, Equation (3). Passing it is not a reproduction
+    of that paper. ``record_history`` stores the relative residual after the
+    zero start and after each update. A ``reference`` also stores magnitude
+    NRMSE on ``reference_mask``. Those curves are evaluation. They do not
+    change the updates.
     """
+    lam = float(tikhonov)
+    if lam < 0.0:
+        raise ValueError("tikhonov must be >= 0")
     rhs = adjoint(kspace, sensitivities, mask)
     image = np.zeros(rhs.shape, dtype=np.complex128)
     residual = rhs.copy()
     direction = residual.copy()
     residual_norm_sq = float(np.vdot(residual, residual).real)
     rhs_norm = float(np.sqrt(max(residual_norm_sq, 0.0)))
+    residual_history: list[float] = []
+    nrmse_history: list[float] = []
+
+    def _history(relative_residual: float) -> None:
+        if not record_history:
+            return
+        residual_history.append(float(relative_residual))
+        if reference is not None:
+            if reference_mask is None:
+                raise ValueError("reference_mask is required when reference is set")
+            nrmse_history.append(nrmse_magnitude(image, reference, reference_mask))
+
+    def _finish(iterations: int, relative_residual: float, hit: bool) -> Dict[str, object]:
+        info: Dict[str, object] = {
+            "iterations": iterations,
+            "relative_residual": float(relative_residual),
+            "hit_tolerance": bool(hit),
+        }
+        if record_history:
+            info["relative_residual_history"] = residual_history
+            if reference is not None:
+                info["nrmse_magnitude_history"] = nrmse_history
+        return info
+
+    _history(1.0 if rhs_norm != 0.0 else 0.0)
     iterations = 0
     if rhs_norm == 0.0:
-        return image, {"iterations": 0, "relative_residual": 0.0, "hit_tolerance": True}
+        return image, _finish(0, 0.0, True)
     for iterations in range(1, int(max_iter) + 1):
-        ehe_dir = apply_ehe(direction, sensitivities, mask)
-        denom = float(np.vdot(direction, ehe_dir).real)
+        applied = apply_ehe(direction, sensitivities, mask)
+        # λ = 0 must not add a zero multiple. That keeps the disk path's
+        # residual on the same operations as the unregularized solver.
+        if lam != 0.0:
+            applied = applied + lam * direction
+        denom = float(np.vdot(direction, applied).real)
         if denom <= 0.0:
             break
         alpha = residual_norm_sq / denom
         image = image + alpha * direction
-        residual = residual - alpha * ehe_dir
+        residual = residual - alpha * applied
         next_norm_sq = float(np.vdot(residual, residual).real)
         relative = float(np.sqrt(max(next_norm_sq, 0.0)) / rhs_norm)
+        _history(relative)
         if relative < tol:
-            return image, {
-                "iterations": iterations,
-                "relative_residual": relative,
-                "hit_tolerance": True,
-            }
+            return image, _finish(iterations, relative, True)
         direction = residual + (next_norm_sq / residual_norm_sq) * direction
         residual_norm_sq = next_norm_sq
     relative = float(np.sqrt(max(residual_norm_sq, 0.0)) / rhs_norm)
-    return image, {
-        "iterations": iterations,
-        "relative_residual": relative,
-        "hit_tolerance": bool(relative < tol),
-    }
+    return image, _finish(iterations, relative, bool(relative < tol))
+
+
+def sampled_data_residual(
+    image: np.ndarray,
+    kspace: np.ndarray,
+    sensitivities: np.ndarray,
+    mask: np.ndarray,
+) -> float:
+    """||E x - y|| on the Cartesian samples. Unsampled lines are zero in both."""
+    predicted = encode(image, sensitivities, mask)
+    measured = np.where(mask, kspace, 0.0)
+    return float(np.linalg.norm(predicted - measured))
 
 
 def roemer(coil_images: np.ndarray, sensitivities: np.ndarray) -> np.ndarray:

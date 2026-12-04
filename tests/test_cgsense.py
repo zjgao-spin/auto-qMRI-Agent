@@ -64,6 +64,31 @@ def test_rectangular_noiseless_cg_inverts_and_the_trajectory_matches():
     assert nrmse_magnitude(reconstructed, image, disk.mask) < 1e-5
 
 
+def test_zero_tikhonov_matches_the_unregularized_solver_and_a_positive_lambda_shrinks():
+    """λ = 0 is the existing solver. A positive λ is a real identity term.
+
+    This is a disk-sized regression of the solver. It is not the BrainWeb
+    acceptance comparison.
+    """
+    n = 32
+    disk = build_brain_phantom(n, n)
+    mask, ky = phase_encode_mask(n, 2)
+    grid = sequence_matches_grid(n, DEMO_FOV_M, ky, DEMO_TR_S, DEMO_FLIP_DEG)
+    image = ernst_weighted_image(disk, DEMO_FLIP_DEG, DEMO_TR_S, grid["te_s"])
+    sensitivities = synthetic_coil_maps(n, 4)
+    kspace = encode(image, sensitivities, mask)
+    plain, plain_info = cg_sense(kspace, sensitivities, mask)
+    zero, zero_info = cg_sense(kspace, sensitivities, mask, tikhonov=0.0)
+    assert np.array_equal(plain, zero)
+    assert plain_info == zero_info
+    shrunk, shrunk_info = cg_sense(kspace, sensitivities, mask, tikhonov=0.1)
+    assert shrunk_info["hit_tolerance"] is True
+    assert np.linalg.norm(shrunk) < np.linalg.norm(plain)
+    assert nrmse_magnitude(shrunk, image, disk.mask) > nrmse_magnitude(plain, image, disk.mask)
+    with pytest.raises(ValueError):
+        cg_sense(kspace, sensitivities, mask, tikhonov=-1.0)
+
+
 def test_noiseless_cg_inverts_the_r2_encoding_and_the_trajectory_matches():
     n = 32
     disk = build_brain_phantom(n, n)

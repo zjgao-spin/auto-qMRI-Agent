@@ -10,6 +10,10 @@ processed grid.
 This is a digital phantom. It is not in-vivo and it is not a patient. It is
 not an MRzero isochromat simulation. It is not a reproduction of Pruessmann
 et al., MRM 2001, or of Maier et al., MRM 2021.
+
+``run_brainweb_tikhonov_comparison`` keeps this acquisition and adds an
+identity Tikhonov term on the same samples. That comparison is not a second
+object and not a reproduction of Maier et al. either.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from auto_qmri.recon.cgsense import (
     magnitude_sha256,
     nrmse_magnitude,
     phase_encode_mask,
+    sampled_data_residual,
     sequence_matches_grid,
     synthetic_coil_maps,
     zero_filled_roemer,
@@ -208,6 +213,7 @@ def run_brainweb_cartesian_cgsense(
         "sensitivities": sensitivities,
         "ky_mask": mask,
         "ky_indices": ky_indices,
+        "undersampled_kspace": undersampled,
         "fully_sampled_roemer": full,
         "zero_filled_roemer": zero_filled,
         "cg_sense": reconstructed,
@@ -420,4 +426,280 @@ def brainweb_metrics_document(result: dict) -> dict:
             "cg_sense": magnitude_sha256(result["cg_sense"]),
         },
         "figure_text": figure,
+    }
+
+
+# Fixed grid for the BrainWeb identity-Tikhonov comparison. The chosen λ is
+# the grid point with the lowest magnitude NRMSE. See
+# ``brainweb_tikhonov_document``.
+TIKHONOV_LAMBDA_GRID = (1e-4, 2e-4, 3e-4, 4e-4, 5e-4, 6e-4, 7e-4, 8e-4, 9e-4, 1e-3)
+
+TIKHONOV_STOPPING_RULE = (
+    "Stop when the relative normal-equation residual "
+    "||E^H y - (E^H E + λ I) x|| / ||E^H y|| falls below 1e-8, "
+    "or at 80 iterations, whichever comes first. "
+    "The unregularized path uses the same rule with λ = 0. "
+    "This is the existing teaching tolerance on this Cartesian encoding. "
+    "Choosing this stopping rule is not a reproduction of Maier et al., MRM 2021."
+)
+
+TIKHONOV_LAMBDA_RULE = (
+    "Choose λ from the fixed grid 1e-4, 2e-4, 3e-4, 4e-4, 5e-4, 6e-4, 7e-4, "
+    "8e-4, 9e-4, 1e-3 by the smallest magnitude NRMSE inside the brain mask "
+    "against the known Ernst-weighted object. If two grid points tie, keep "
+    "the smaller λ. This uses the digital-phantom ground truth. Choosing λ "
+    "this way is not a reproduction of Maier et al., MRM 2021, and it is not "
+    "a rule for their no-ground-truth in-vivo challenge data."
+)
+
+
+def _cg_row(
+    image: np.ndarray,
+    info: dict,
+    *,
+    kspace: np.ndarray,
+    sensitivities: np.ndarray,
+    mask: np.ndarray,
+    reference: np.ndarray,
+    reference_mask: np.ndarray,
+    lam: float,
+) -> dict:
+    row = {
+        "tikhonov": float(lam),
+        "iterations": int(info["iterations"]),
+        "relative_residual": float(info["relative_residual"]),
+        "hit_tolerance": bool(info["hit_tolerance"]),
+        "nrmse_magnitude_inside_brain": nrmse_magnitude(image, reference, reference_mask),
+        "data_residual": sampled_data_residual(image, kspace, sensitivities, mask),
+    }
+    if "relative_residual_history" in info:
+        row["relative_residual_history"] = [float(v) for v in info["relative_residual_history"]]
+    if "nrmse_magnitude_history" in info:
+        row["nrmse_magnitude_history"] = [float(v) for v in info["nrmse_magnitude_history"]]
+    return row
+
+
+def run_brainweb_tikhonov_comparison(*, seed: int = DEMO_SEED) -> dict:
+    """Compare λ = 0 and identity Tikhonov on one BrainWeb acquisition.
+
+    The acquisition is ``run_brainweb_cartesian_cgsense``: winner-take-all
+    Ernst image, R = 2, known synthetic sensitivities, orthonormal DFT,
+    k-space SNR 30, and ``seed``. Tikhonov is solved on that same undersampled
+    array. The circular disk is not this object.
+    """
+    base = run_brainweb_cartesian_cgsense(seed=seed)
+    kspace = np.asarray(base["undersampled_kspace"])
+    sensitivities = np.asarray(base["sensitivities"])
+    mask = np.asarray(base["ky_mask"])
+    reference = np.asarray(base["image"])
+    reference_mask = np.asarray(base["phantom_mask"])
+    unreg_image, unreg_info = cg_sense(
+        kspace,
+        sensitivities,
+        mask,
+        max_iter=CG_MAX_ITER,
+        tol=CG_TOL,
+        tikhonov=0.0,
+        record_history=True,
+        reference=reference,
+        reference_mask=reference_mask,
+    )
+    if not np.array_equal(unreg_image, base["cg_sense"]):
+        raise RuntimeError("λ = 0 replay does not match the unregularized BrainWeb path")
+    sweep = []
+    chosen_image = None
+    chosen_info = None
+    chosen_lambda = None
+    sweep_best = float("inf")
+    for lam in TIKHONOV_LAMBDA_GRID:
+        image, info = cg_sense(
+            kspace,
+            sensitivities,
+            mask,
+            max_iter=CG_MAX_ITER,
+            tol=CG_TOL,
+            tikhonov=float(lam),
+        )
+        row = _cg_row(
+            image,
+            info,
+            kspace=kspace,
+            sensitivities=sensitivities,
+            mask=mask,
+            reference=reference,
+            reference_mask=reference_mask,
+            lam=float(lam),
+        )
+        sweep.append(row)
+        if chosen_lambda is None or row["nrmse_magnitude_inside_brain"] < sweep_best:
+            chosen_lambda = float(lam)
+            chosen_image = image
+            chosen_info = info
+            sweep_best = row["nrmse_magnitude_inside_brain"]
+    assert chosen_image is not None and chosen_info is not None and chosen_lambda is not None
+    # Replay the chosen λ with histories. The updates match the sweep solve.
+    replay, replay_info = cg_sense(
+        kspace,
+        sensitivities,
+        mask,
+        max_iter=CG_MAX_ITER,
+        tol=CG_TOL,
+        tikhonov=chosen_lambda,
+        record_history=True,
+        reference=reference,
+        reference_mask=reference_mask,
+    )
+    if not np.array_equal(replay, chosen_image):
+        raise RuntimeError("Tikhonov history replay does not match the selected solve")
+    n_samples = int(sensitivities.shape[0] * np.count_nonzero(mask))
+    n_pixels = int(reference.size)
+    sigma = float(base["sigma"])
+    expected = float(sigma * np.sqrt(n_samples - n_pixels))
+    unreg_row = _cg_row(
+        unreg_image,
+        unreg_info,
+        kspace=kspace,
+        sensitivities=sensitivities,
+        mask=mask,
+        reference=reference,
+        reference_mask=reference_mask,
+        lam=0.0,
+    )
+    chosen_row = _cg_row(
+        replay,
+        replay_info,
+        kspace=kspace,
+        sensitivities=sensitivities,
+        mask=mask,
+        reference=reference,
+        reference_mask=reference_mask,
+        lam=chosen_lambda,
+    )
+    return {
+        "base": base,
+        "unregularized": unreg_row,
+        "tikhonov": chosen_row,
+        "lambda_grid": [float(v) for v in TIKHONOV_LAMBDA_GRID],
+        "lambda_sweep": sweep,
+        "noise_floor": {
+            "sigma": sigma,
+            "n_sampled_coil_samples": n_samples,
+            "n_pixels": n_pixels,
+            "expected_least_squares_data_residual": expected,
+            "note": (
+                "For white complex noise and a full-column-rank encoding, the "
+                "expected least-squares data residual is σ √(N − n), with N the "
+                "number of sampled coil samples and n the number of pixels. "
+                "The unregularized residual is compared with that value below. "
+                "The comparison explains why the NRMSE gap is small. It is not "
+                "how λ was chosen."
+            ),
+        },
+    }
+
+
+def brainweb_tikhonov_document(comparison: dict) -> dict:
+    """JSON record of the BrainWeb Tikhonov comparison.
+
+    Recon NRMSE in this document is not official qMRI nmae. Official maps and
+    scoring are not inputs to this function.
+    """
+    base = comparison["base"]
+    processing = base["processing"]
+    protocol = base["protocol"]
+    unreg = comparison["unregularized"]
+    tik = comparison["tikhonov"]
+    freeze = "docs/partial-volume-freeze.md"
+    return {
+        "method": "cartesian_cg_sense_identity_tikhonov_comparison",
+        "acceptance_object": (
+            "BrainWeb subject 04, mid-axial z=182, processed 216×180 grid "
+            "(stored slice 217×181; trailing empty row and column dropped). "
+            "Same object as the unregularized BrainWeb CG-SENSE path."
+        ),
+        "scope": (
+            "Educational digital-phantom comparison of unregularized Cartesian "
+            "CG-SENSE and identity Tikhonov on one shared acquisition. "
+            "Not a clinical diagnostic tool. Not scanner validation. "
+            "Not an MRzero isochromat simulation."
+        ),
+        "freeze": {
+            "note": freeze,
+            "sha256": "1e57b757c36badd0f82ad6baae26175b37ba98194c2f8174b191f61f1b595aa9",
+            "role": (
+                "Later reconstruction increments cite this freeze first. "
+                "Official quantitative maps, scoring rules, recovery gates, and "
+                "official nmae stay on that note. This file does not change them."
+            ),
+        },
+        "citation": {
+            "tikhonov_normal_equation": (
+                "Maier et al., MRM 2021, doi:10.1002/mrm.28569, Equation (3): "
+                "(E^H E + λ I) x = E^H y. λ here is that diagonal weight."
+            ),
+            "doi": "10.1002/mrm.28569",
+        },
+        "mismatches": [
+            "This comparison is still Cartesian, not radial.",
+            "Sensitivities are known synthetic maps, not estimated.",
+            "The object is a digital phantom with ground truth, not the no-ground-truth in-vivo challenge data in Maier et al., MRM 2021.",
+            "Locked recon is still winner-take-all paint from build_digital_brain_phantom, not the official quantitative mixed-compartment non-exchange sum.",
+            "No density-compensation weights are applied. Do not describe this Cartesian line mask as having reproduced Maier et al.'s DCF.",
+            "This is not a reproduction of Pruessmann et al., MRM 2001.",
+            "This is not a reproduction of Maier et al., MRM 2021.",
+            "Choosing λ on the phantom NRMSE grid is not a reproduction of Maier et al., MRM 2021.",
+            "Choosing the residual tolerance as the stopping rule is not a reproduction of Maier et al., MRM 2021.",
+        ],
+        "not_official_qmri_nmae": (
+            "nrmse_magnitude_inside_brain is the magnitude error of this "
+            "reconstructed image inside the brain mask, divided by the "
+            "noiseless Ernst-weighted object magnitude. It is not official "
+            "qMRI nmae. Official metrics.json, maps.png, and qmt_maps.png "
+            "are not produced here."
+        ),
+        "forward_model": (
+            "The frozen quantitative forward model is unchanged. This recon "
+            "object remains the winner-take-all Ernst-weighted image from "
+            "build_digital_brain_phantom. It is not the official "
+            "mixed-compartment non-exchange sum."
+        ),
+        "r3_not_on_this_grid": (
+            "R = 3 unregularized semi-convergence is documented only in the "
+            "circular-disk section of docs/reconstruction.md. That disk record "
+            "has not been measured on this BrainWeb 216×180 grid. This "
+            "comparison is R = 2."
+        ),
+        "lambda_rule": TIKHONOV_LAMBDA_RULE,
+        "stopping_rule": TIKHONOV_STOPPING_RULE,
+        "lambda_grid": comparison["lambda_grid"],
+        "lambda": float(tik["tikhonov"]),
+        "processing": processing,
+        "protocol": {
+            "matrix_ny": int(protocol["matrix_ny"]),
+            "matrix_nx": int(protocol["matrix_nx"]),
+            "fov_y_m": float(protocol["fov_y_m"]),
+            "fov_x_m": float(protocol["fov_x_m"]),
+            "requested_tr_s": float(protocol["tr_s"]),
+            "played_tr_s": float(base["tr_s"]),
+            "te_s": float(base["te_s"]),
+            "flip_deg": float(protocol["flip_deg"]),
+            "acceleration": int(protocol["acceleration"]),
+            "n_coils": int(protocol["n_coils"]),
+            "n_phase_encodes": int(protocol["n_phase_encodes"]),
+            "kspace_snr": float(protocol["kspace_snr"]),
+            "seed": int(protocol["seed"]),
+            "encoding": "orthonormal Cartesian DFT, same forward operator as the unregularized path",
+            "sensitivities": "known synthetic coil maps, not estimated",
+            "density_compensation": None,
+            "preconditioner": None,
+        },
+        "noise_floor": comparison["noise_floor"],
+        "unregularized": unreg,
+        "tikhonov": tik,
+        "lambda_sweep": comparison["lambda_sweep"],
+        "nrmse_reference": (
+            "Magnitude NRMSE inside the brain mask on the processed 216×180 "
+            "grid, against the noiseless winner-take-all Ernst-weighted object. "
+            "Separate from official qMRI nmae."
+        ),
     }
