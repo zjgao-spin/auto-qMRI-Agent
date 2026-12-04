@@ -344,3 +344,182 @@ def write_tikhonov_comparison_figure(out_path: Path, document: dict) -> None:
     fig.tight_layout()
     fig.savefig(out_path, dpi=120, bbox_inches="tight")
     plt.close(fig)
+
+
+def write_radial_brainweb_figure(out_path: Path, result: dict, document: dict) -> None:
+    """Waveform, spokes, gridding, CG, and the Cartesian NRMSE records.
+
+    Magnitude panels share the object scale. Error panels use their own
+    scale. Bar labels print four decimal places. The JSON is not rounded.
+    Cartesian bars are the existing records, not a new Cartesian run.
+    """
+    from auto_qmri.sequences.pypulseq_protocols import radial_spoiled_gre
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    document_traj = document["trajectory"]
+    protocol = document["protocol"]
+    preview = [int(i) for i in document_traj["preview_spoke_indices"]]
+    angles = np.asarray(result["trajectory"]["theta_rad"], dtype=np.float64)
+    shown = [float(angles[i]) for i in preview]
+    preview_seq = radial_spoiled_gre(
+        shown,
+        int(document_traj["n_read"]),
+        float(document_traj["kmax_per_m"]),
+        tr=float(protocol["requested_tr_s"]),
+        flip_deg=float(protocol["flip_deg"]),
+    )
+    degrees = ", ".join(f"{np.degrees(a):.1f}°" for a in shown)
+    waveform_title = (
+        f"Radial spoiled GRE, spokes {', '.join(str(i) for i in preview)} "
+        f"at {degrees} (pypulseq). The run plays all {document_traj['n_spokes']} spokes. "
+        "Not a scanner run."
+    )
+    waveform = out_path.parent / "_radial_waveform.png"
+    try:
+        plot_cartesian_waveform(preview_seq, waveform, waveform_title)
+        _compose_radial_figure(out_path, result, document, waveform)
+    finally:
+        waveform.unlink(missing_ok=True)
+
+
+def _compose_radial_figure(out_path: Path, result: dict, document: dict, waveform_path: Path) -> None:
+    from matplotlib.image import imread
+
+    image = np.asarray(result["image"])
+    gridded = np.asarray(result["gridding"])
+    reconstructed = np.asarray(result["cg_sense"])
+    truth = np.abs(image)
+    vmax = float(np.percentile(truth, 99.5))
+    if vmax <= 0:
+        vmax = 1.0
+    traj = result["trajectory"]
+    kx = np.asarray(traj["kx_per_m"])
+    ky = np.asarray(traj["ky_per_m"])
+    nrmse = document["nrmse_magnitude_inside_brain"]
+    cartesian = document["cartesian_records"]
+    cg = document["cg"]
+    processing = document["processing"]
+    recon = processing["recon_shape"]
+    stored = processing["stored_shape_anterior_up"]
+
+    fig = plt.figure(figsize=(13.4, 12.2))
+    gs = fig.add_gridspec(3, 4, height_ratios=(1.15, 1.05, 1.15), hspace=0.38, wspace=0.32)
+
+    ax_w = fig.add_subplot(gs[0, 0:2])
+    ax_w.imshow(imread(waveform_path))
+    ax_w.axis("off")
+    ax_w.set_title("1) Sequence waveform (four of the played spokes)", fontsize=10)
+
+    ax_t = fig.add_subplot(gs[0, 2:4])
+    for spoke in range(kx.shape[0]):
+        ax_t.plot(kx[spoke], ky[spoke], color="#4C72B0", lw=0.4, alpha=0.45)
+    kmax = float(traj["kmax_per_m"])
+    fov_x = float(document["protocol"]["fov_x_m"])
+    fov_y = float(document["protocol"]["fov_y_m"])
+    nx = int(document["protocol"]["matrix_nx"])
+    ny = int(document["protocol"]["matrix_ny"])
+    # Outermost Cartesian FFT bins, in cycles/m. The positive axis stops one bin early.
+    x_bins = (-(nx / 2.0) / fov_x, (nx / 2.0 - 1.0) / fov_x)
+    y_bins = (-(ny / 2.0) / fov_y, (ny / 2.0 - 1.0) / fov_y)
+    ax_t.plot(
+        [x_bins[0], x_bins[1], x_bins[1], x_bins[0], x_bins[0]],
+        [y_bins[0], y_bins[0], y_bins[1], y_bins[1], y_bins[0]],
+        color="#333333",
+        ls="--",
+        lw=1.0,
+        label="outermost Cartesian bins",
+    )
+    ax_t.set_aspect("equal")
+    ax_t.set_xlabel("kx (cycles/m)")
+    ax_t.set_ylabel("ky (cycles/m)")
+    ax_t.set_title(
+        f"Ideal spokes, kmax {kmax:.0f} cycles/m. The NUFFT uses these coordinates.",
+        fontsize=9,
+    )
+    ax_t.legend(fontsize=7, loc="upper right")
+
+    panels = [
+        (image, "Object (Ernst-weighted BrainWeb)"),
+        (gridded, f"Gridding + ramp DCF\nNRMSE {nrmse['radial_gridding']:.4f}"),
+        (reconstructed, f"Radial CG, iteration {cg['recorded_iteration']}\nNRMSE {nrmse['radial_cg_sense']:.4f}"),
+    ]
+    for i, (panel, title) in enumerate(panels):
+        _show_mag(fig.add_subplot(gs[1, i]), panel, title, 0.0, vmax)
+    ax_note = fig.add_subplot(gs[1, 3])
+    ax_note.axis("off")
+    note = (
+        f"2) {recon[0]}×{recon[1]} from stored {stored[0]}×{stored[1]}\n"
+        f"subject 04, axial z={processing['slice_idx']}\n"
+        f"{document['trajectory']['n_spokes']} spokes × {document['trajectory']['n_read']}\n"
+        f"= {document['trajectory']['samples_per_coil']} samples/coil\n"
+        "same count as Cartesian R = 2\n"
+        "known synthetic coils\n"
+        f"CG cap {cg['recorded_cap']}, tol {cg['tol']:.0e}\n"
+        f"hit tolerance: {cg['hit_tolerance']}\n"
+        f"residual {cg['relative_residual']:.2e}\n"
+        f"NRMSE min at iter {cg['nrmse_argmin_iteration']}\n"
+        "(that min uses the phantom;\n"
+        "it is not the recorded image)\n"
+        "DCF only on the gridding panel.\n"
+        "No Tikhonov term.\n"
+        "Not in-vivo. Not a patient.\n"
+        "NRMSE is not official qMRI nmae.\n"
+        "Figure NRMSE is 4 decimal places."
+    )
+    ax_note.text(0.0, 0.5, note, ha="left", va="center", fontsize=7.2, family="monospace")
+
+    errors = [
+        (gridded, "radial_gridding", "Gridding error"),
+        (reconstructed, "radial_cg_sense", "Radial CG error"),
+    ]
+    for i, (panel, key, title) in enumerate(errors):
+        ax = fig.add_subplot(gs[2, i])
+        err = np.abs(panel) - truth
+        limit = float(np.max(np.abs(err)))
+        if limit <= 0:
+            limit = 1.0
+        im = ax.imshow(err, cmap="coolwarm", vmin=-limit, vmax=limit, interpolation="nearest")
+        ax.set_title(f"{title}\nNRMSE {nrmse[key]:.4f}, scale ±{limit:.3f}", fontsize=8)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+    ax_b = fig.add_subplot(gs[2, 2:4])
+    labels = [
+        "Cartesian\nfull Roemer",
+        "Cartesian\nCG",
+        "Cartesian\nTikhonov",
+        "Radial\ngridding",
+        "Radial\nCG",
+    ]
+    values = [
+        float(cartesian["fully_sampled_roemer"]),
+        float(cartesian["unregularized_cg_sense"]),
+        float(cartesian["identity_tikhonov"]),
+        float(nrmse["radial_gridding"]),
+        float(nrmse["radial_cg_sense"]),
+    ]
+    colors = ["#4C72B0", "#4C72B0", "#4C72B0", "#C44E52", "#C44E52"]
+    positions = np.arange(len(values))
+    ax_b.bar(positions, values, color=colors)
+    ax_b.set_xticks(positions, labels, fontsize=7)
+    ax_b.set_ylabel("magnitude NRMSE in the brain")
+    ax_b.set_title("Cartesian bars are the existing records", fontsize=9)
+    for pos, value in zip(positions, values):
+        ax_b.text(pos, value, f"{value:.4f}", ha="center", va="bottom", fontsize=7)
+    ymax = max(values)
+    ax_b.set_ylim(0.0, ymax * 1.25)
+
+    fig.suptitle(
+        "Educational digital-phantom demo. BrainWeb subject 04, mid-axial z=182, 216×180 grid.\n"
+        "Golden-angle radial NUFFT versus the existing Cartesian records. "
+        "Known synthetic coils. Winner-take-all Ernst object.\n"
+        "Not a clinical diagnostic tool. Not in-vivo or scanner validation. "
+        "Not a reproduction of Pruessmann et al., MRM 2001, or of Maier et al., MRM 2021.\n"
+        "Recon NRMSE is not official qMRI nmae. Figure numbers are four decimal places.",
+        fontsize=8.5,
+    )
+    fig.subplots_adjust(top=0.86)
+    fig.savefig(out_path, dpi=120, bbox_inches="tight")
+    plt.close(fig)

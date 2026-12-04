@@ -27,7 +27,7 @@ Hero summary (seed 42), rounded from [`metrics.json`](docs/demo_outputs/metrics.
 | qMT F (WM) | 0.0210 | +0.0001 | undefined |
 | qMT kr (WM) | 0.0512 | +0.044 /s | undefined |
 
-PD bias is about **−0.0010** and MTV bias about **−0.0037**. The bias is not zero. Mixed voxels in the truth and error panels are filled in gray and are not scored; details are in [Limits](#limits). Cartesian CG-SENSE and the k-space filling path are in [Reconstruction](docs/reconstruction.md) and [K-space filling](docs/kspace-filling.md). They are not additional quantitative maps.
+PD bias is about **−0.0010** and MTV bias about **−0.0037**. The bias is not zero. Mixed voxels in the truth and error panels are filled in gray and are not scored; details are in [Limits](#limits). Cartesian CG-SENSE, a radial teaching reconstruction on that same slice, and the k-space filling path are in [Reconstruction](docs/reconstruction.md) and [K-space filling](docs/kspace-filling.md). They are not additional quantitative maps.
 
 ## Limits
 
@@ -60,6 +60,7 @@ python scripts/run_demo.py                   # circular 32×32 + MRzero VFA/T2
 python scripts/run_recon_demo.py             # Cartesian CG-SENSE on the circular disk
 python scripts/run_recon_demo.py --phantom brainweb --seed 42  # same path, BrainWeb hero slice
 python scripts/run_recon_demo.py --phantom brainweb-tikhonov --seed 42  # identity Tikhonov on that acquisition
+python scripts/run_recon_demo.py --phantom brainweb-radial --seed 42  # golden-angle spokes on that Ernst image
 python scripts/run_kspace_process.py --seed 42  # centric k-space fill; pip install pillow
 pip install pytest && pytest tests/ -q
 ```
@@ -73,7 +74,7 @@ Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz` (T1, T2, PD
 
 ## Documentation
 
-- [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice, plus the identity-Tikhonov comparison on that slice
+- [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice, the identity-Tikhonov comparison on that slice, and golden-angle radial sampling of the same Ernst image
 - [K-space filling](docs/kspace-filling.md) — MRzero-Core phase graph on the processed 216×180 grid
 - [Where this demo sits](docs/where-this-demo-sits.md)
 - [Pipeline](docs/pipeline.md)
