@@ -285,3 +285,62 @@ def write_cgsense_figure(out_path: Path, result: dict, captions: dict | None = N
     finally:
         waveform.unlink(missing_ok=True)
         schematic.unlink(missing_ok=True)
+
+
+def write_tikhonov_comparison_figure(out_path: Path, document: dict) -> None:
+    """λ sweep and the two iteration curves for the BrainWeb comparison.
+
+    The sweep axis is the absolute magnitude NRMSE. On this R = 2 grid the
+    values sit near 0.022, so the bowl is a few 1e-5, not a new contrast.
+    """
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sweep = document["lambda_sweep"]
+    unreg = document["unregularized"]
+    tik = document["tikhonov"]
+    lams = [float(row["tikhonov"]) for row in sweep]
+    sweep_nrmse = [float(row["nrmse_magnitude_inside_brain"]) for row in sweep]
+    fig, axes = plt.subplots(1, 2, figsize=(10.6, 4.4))
+
+    ax = axes[0]
+    ax.plot(lams, sweep_nrmse, "o-", color="#4C72B0", label="grid")
+    ax.axhline(
+        float(unreg["nrmse_magnitude_inside_brain"]),
+        color="#333333",
+        ls="--",
+        label=f"unregularized {unreg['nrmse_magnitude_inside_brain']:.6f}",
+    )
+    ax.axvline(float(document["lambda"]), color="#C44E52", ls=":", label=f"chosen λ = {document['lambda']:.1e}")
+    ax.set_xlabel("λ")
+    ax.set_ylabel("recon magnitude NRMSE")
+    ax.set_title("Oracle grid on the phantom object")
+    ax.legend(fontsize=7, loc="best")
+    ax.ticklabel_format(axis="y", useOffset=False, style="plain")
+
+    ax = axes[1]
+    for row, color, name in (
+        (unreg, "#333333", "unregularized"),
+        (tik, "#C44E52", f"Tikhonov λ = {tik['tikhonov']:.1e}"),
+    ):
+        residual = row["relative_residual_history"]
+        ax.semilogy(
+            range(len(residual)),
+            residual,
+            color=color,
+            label=f"{name}, {row['iterations']} iterations",
+        )
+    ax.axhline(1e-8, color="#888888", ls="--", lw=0.8, label="tolerance 1e-8")
+    ax.set_xlabel("iteration (0 is the zero image)")
+    ax.set_ylabel("relative normal-equation residual")
+    ax.set_title("Same stopping rule, both paths")
+    ax.legend(fontsize=7, loc="best")
+
+    fig.suptitle(
+        "BrainWeb 216×180 Cartesian CG-SENSE, R = 2, known synthetic coils.\n"
+        "Identity Tikhonov versus the unregularized path. Recon NRMSE is not official qMRI nmae.\n"
+        "Not radial. Not estimated sensitivities. Not a reproduction of Maier et al., MRM 2021.",
+        fontsize=9,
+    )
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=120, bbox_inches="tight")
+    plt.close(fig)

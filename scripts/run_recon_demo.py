@@ -3,9 +3,12 @@
 
 ``--phantom disk`` (the default) writes the circular-disk figure. That disk
 is not a brain. ``--phantom brainweb`` writes a separate figure for BrainWeb
-subject 04, mid-axial z=182, on the processed even grid. That slice is not
-in-vivo and not a patient. Neither run is a reproduction of Pruessmann et al.,
-MRM 2001, or of Maier et al., MRM 2021.
+subject 04, mid-axial z=182, on the processed even grid. ``--phantom
+brainweb-tikhonov`` writes the identity-Tikhonov comparison on that same
+acquisition. It does not overwrite the unregularized BrainWeb metrics or the
+qMRI hero files. That slice is not in-vivo and not a patient. None of these
+runs is a reproduction of Pruessmann et al., MRM 2001, or of Maier et al.,
+MRM 2021.
 """
 
 from __future__ import annotations
@@ -22,19 +25,25 @@ if str(ROOT) not in sys.path:
 from auto_qmri.recon.brainweb_cgsense import (
     brainweb_figure_captions,
     brainweb_metrics_document,
+    brainweb_tikhonov_document,
     run_brainweb_cartesian_cgsense,
+    run_brainweb_tikhonov_comparison,
 )
 from auto_qmri.recon.cgsense import metrics_document, run_cartesian_cgsense
-from auto_qmri.recon.figures import write_cgsense_figure
+from auto_qmri.recon.figures import write_cgsense_figure, write_tikhonov_comparison_figure
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--phantom",
-        choices=("disk", "brainweb"),
+        choices=("disk", "brainweb", "brainweb-tikhonov"),
         default="disk",
-        help="disk: circular WM/GM/CSF phantom. brainweb: subject 04, z=182.",
+        help=(
+            "disk: circular WM/GM/CSF phantom. "
+            "brainweb: subject 04, z=182, unregularized. "
+            "brainweb-tikhonov: identity Tikhonov on that same acquisition."
+        ),
     )
     parser.add_argument(
         "--out",
@@ -52,13 +61,35 @@ def main() -> int:
         figure_path = args.out / "recon_cgsense_overview.png"
         write_cgsense_figure(figure_path, result)
         nrmse = document["nrmse_magnitude_inside_disk"]
-    else:
+    elif args.phantom == "brainweb":
         result = run_brainweb_cartesian_cgsense(seed=args.seed)
         document = brainweb_metrics_document(result)
         json_path = args.out / "recon_cgsense_brainweb_metrics.json"
         figure_path = args.out / "recon_cgsense_brainweb_overview.png"
         write_cgsense_figure(figure_path, result, brainweb_figure_captions(result))
         nrmse = document["nrmse_magnitude_inside_brain"]
+    elif args.phantom == "brainweb-tikhonov":
+        comparison = run_brainweb_tikhonov_comparison(seed=args.seed)
+        document = brainweb_tikhonov_document(comparison)
+        json_path = args.out / "recon_cgsense_brainweb_tikhonov.json"
+        figure_path = args.out / "recon_cgsense_brainweb_tikhonov.png"
+        write_tikhonov_comparison_figure(figure_path, document)
+        print(
+            "λ {lam:.1e}  iterations unregularized {u_it}  tikhonov {t_it}  "
+            "NRMSE unregularized {unregularized:.6f}  tikhonov {tikhonov:.6f}".format(
+                lam=document["lambda"],
+                u_it=document["unregularized"]["iterations"],
+                t_it=document["tikhonov"]["iterations"],
+                unregularized=document["unregularized"]["nrmse_magnitude_inside_brain"],
+                tikhonov=document["tikhonov"]["nrmse_magnitude_inside_brain"],
+            )
+        )
+        json_path.write_text(json.dumps(document, indent=2) + "\n")
+        print(f"wrote {figure_path}")
+        print(f"wrote {json_path}")
+        return 0
+    else:
+        raise ValueError(args.phantom)
     json_path.write_text(json.dumps(document, indent=2) + "\n")
     print(
         "NRMSE full {fully_sampled_roemer:.6f}  zero-fill {zero_filled_roemer:.6f}  "

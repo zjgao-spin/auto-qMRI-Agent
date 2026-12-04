@@ -21,7 +21,7 @@ NRMSE is the magnitude error inside the disk, divided by the noiseless object ma
 | Zero-filled Roemer | 0.3327 |
 | CG-SENSE | 0.0218 |
 
-The JSON values are 0.008493088363597611, 0.3327131589371365, and 0.02183518797733361. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 3.57×10⁻⁹ (JSON `3.57e-09`). The CG NRMSE is about 2.6 times the fully sampled noise. That gap is noise amplification from these coils on this disk. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. At R = 3 with these coils, unregularized CG is semi-convergent; the figure is R = 2, where the tolerance is reached.
+The JSON values are 0.008493088363597611, 0.3327131589371365, and 0.02183518797733361. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 3.57×10⁻⁹ (JSON `3.57e-09`). The CG NRMSE is about 2.6 times the fully sampled noise. That gap is noise amplification from these coils on this disk. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. At R = 3 with these coils on this circular disk, unregularized CG is semi-convergent; the figure is R = 2, where the tolerance is reached. That R = 3 record is not a measurement on the BrainWeb 216×180 grid.
 
 This path does not call MRzero. It is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021 (radial in-vivo challenge data). Exact record: [`docs/demo_outputs/recon_cgsense_metrics.json`](demo_outputs/recon_cgsense_metrics.json).
 
@@ -48,6 +48,43 @@ The played TR is 14.99 ms. The echo time is 2.47 ms. ADC samples sit `1.74e-05` 
 The JSON values are 0.008464269998723996, 0.34683586309761816, and 0.021831810735084306. CG-SENSE meets the residual tolerance in 32 iterations, relative residual 4.98×10⁻⁹ (JSON `4.98e-09`). The CG NRMSE is about 2.6 times the fully sampled noise on this slice. It is not an in-vivo g-factor. Zero-filling leaves the R = 2 aliasing. No Tikhonov term was added. Sensitivities are the known synthetic maps.
 
 This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021. The current path is only the Cartesian FFT case with known sensitivities. Exact record: [`docs/demo_outputs/recon_cgsense_brainweb_metrics.json`](demo_outputs/recon_cgsense_brainweb_metrics.json).
+
+### Identity Tikhonov on the same BrainWeb slice
+
+Later reconstruction increments cite [`partial-volume-freeze.md`](partial-volume-freeze.md) first (SHA-256 `1e57b757c36badd0f82ad6baae26175b37ba98194c2f8174b191f61f1b595aa9`). This section does not change that freeze. Official quantitative maps, scoring rules, recovery gates, and official nmae stay as in that note and on current `main`. Recon magnitude NRMSE below is not official qMRI nmae.
+
+The comparison uses the unregularized acquisition above: one noise draw, seed 42, R = 2, k-space SNR 30, known synthetic sensitivities, orthonormal DFT, winner-take-all Ernst-weighted object. `cg_sense` then solves (EᴴE + λ I) x = Eᴴ y on that same undersampled array. λ = 0 is the unregularized path. The normal equation is the identity-Tikhonov form in Maier et al., MRM 2021 ([doi:10.1002/mrm.28569](https://doi.org/10.1002/mrm.28569)), Equation (3). Using that form is not a reproduction of the paper.
+
+Agreed mismatches, also stored in the JSON:
+
+- This comparison is still Cartesian, not radial.
+- Sensitivities are known synthetic maps, not estimated.
+- The object is a digital phantom with ground truth, not the no-ground-truth in-vivo challenge data in Maier et al., MRM 2021.
+- Locked recon is still winner-take-all paint from build_digital_brain_phantom, not the official quantitative mixed-compartment non-exchange sum.
+- No density-compensation weights are applied. Do not describe this Cartesian line mask as having reproduced Maier et al.'s DCF.
+- This is not a reproduction of Pruessmann et al., MRM 2001.
+- This is not a reproduction of Maier et al., MRM 2021.
+- Choosing λ on the phantom NRMSE grid is not a reproduction of Maier et al., MRM 2021.
+- Choosing the residual tolerance as the stopping rule is not a reproduction of Maier et al., MRM 2021.
+
+R = 3 unregularized semi-convergence is documented only in the circular-disk section above. That disk record has not been measured on this BrainWeb 216×180 grid. This comparison is R = 2.
+
+**λ.** The grid is 1e-4, 2e-4, 3e-4, 4e-4, 5e-4, 6e-4, 7e-4, 8e-4, 9e-4, 1e-3. The chosen value is the grid point with the smallest magnitude NRMSE inside the brain mask against the known Ernst-weighted object. A tie would keep the smaller λ. There is no tie. The chosen λ is **5e-4** (JSON `0.0005`). That choice uses the phantom ground truth. It is not a no-ground-truth rule.
+
+**Stopping rule.** Stop when ||Eᴴ y − (EᴴE + λ I) x|| / ||Eᴴ y|| falls below 1e-8, or at 80 iterations. The unregularized path uses the same rule with λ = 0. Both paths hit that tolerance.
+
+| Path | λ | Iterations | Relative residual | Recon NRMSE |
+|------|---|------------|-------------------|-------------|
+| Unregularized | 0 | 32 | 4.98×10⁻⁹ | 0.021831810735084306 |
+| Tikhonov | 5e-4 | 32 | 4.65×10⁻⁹ | 0.021778424124173714 |
+
+The JSON residuals are `4.975770807053076e-09` and `4.647957202629079e-09`. Both `hit_tolerance` values are true. The recon NRMSE difference is `5.3386610910591964e-05`. Printed to four decimal places, both are 0.0218. Fully sampled Roemer NRMSE on this slice remains 0.008464269998723996, so both paths stay about 2.6 times that fully sampled noise. The Tikhonov term does not close that gap.
+
+Data residual ||E x − y|| is 0.10190688127949664 unregularized and 0.10196875625114812 at λ = 5e-4. For white complex noise and a full-column-rank encoding, the expected least-squares residual is σ √(N − n). Here σ is 0.0005168408284138458, N is 77760 sampled coil samples, n is 38880 pixels, and that product is 0.10191073693029133. The unregularized residual already matches it. This is why a larger λ is not indicated. It is not how λ was chosen.
+
+![Identity Tikhonov compared with unregularized Cartesian CG-SENSE on the BrainWeb 216×180 slice](demo_outputs/recon_cgsense_brainweb_tikhonov.png)
+
+Path: `docs/demo_outputs/recon_cgsense_brainweb_tikhonov.png`. The left panel is the grid, in absolute recon NRMSE. The right panel is the relative normal-equation residual versus iteration for both paths, including the zero image at iteration 0. The two residual curves overlie at this scale. Both magnitude-NRMSE histories are in the JSON under `nrmse_magnitude_history`. Exact record: [`docs/demo_outputs/recon_cgsense_brainweb_tikhonov.json`](demo_outputs/recon_cgsense_brainweb_tikhonov.json).
 
 ## Phantom parameters
 

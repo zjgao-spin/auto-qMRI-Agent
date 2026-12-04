@@ -67,6 +67,7 @@ python scripts/run_demo.py --phantom brain   # BrainWeb slice (README figures)
 python scripts/run_demo.py                   # circular 32×32 + MRzero VFA/T2
 python scripts/run_recon_demo.py             # Cartesian CG-SENSE on the circular disk
 python scripts/run_recon_demo.py --phantom brainweb --seed 42  # same path, BrainWeb hero slice
+python scripts/run_recon_demo.py --phantom brainweb-tikhonov --seed 42  # identity Tikhonov on that acquisition
 python scripts/run_kspace_process.py --seed 42  # centric k-space fill; pip install pillow
 pip install pytest && pytest tests/ -q
 ```
@@ -80,7 +81,7 @@ Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz` (T1, T2, PD
 
 ## Documentation
 
-- [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice
+- [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice, plus the identity-Tikhonov comparison on that slice
 - [K-space filling](docs/kspace-filling.md) — MRzero-Core phase graph on the processed 216×180 grid
 - [Where this demo sits](docs/where-this-demo-sits.md)
 - [Pipeline](docs/pipeline.md)
