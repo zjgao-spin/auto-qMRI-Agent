@@ -1,0 +1,277 @@
+{
+  "claim": "Unofficial teaching reconstruction of the public RRSG radial brain file. No ground truth. No NRMSE. Not official qMRI. Not a reproduction of Pruessmann et al., MRM 2001, of Maier et al., MRM 2021, or of the RRSG challenge.",
+  "ground_truth": false,
+  "nrmse": null,
+  "nrmse_reason": "This in-vivo file has no ground-truth image. No phantom-style NRMSE is computed, and no reference reconstruction is treated as truth.",
+  "official_qmri_nmae": false,
+  "replaces_brainweb_phantom": false,
+  "freeze": {
+    "document": "docs/partial-volume-freeze.md",
+    "sha256": "1e57b757c36badd0f82ad6baae26175b37ba98194c2f8174b191f61f1b595aa9"
+  },
+  "attribution": {
+    "dataset_doi": "10.5281/zenodo.3975887",
+    "dataset_url": "https://zenodo.org/records/3975887",
+    "license": "CC-BY-4.0",
+    "paper": "Maier et al., Magnetic Resonance in Medicine, 2021, 85(4):1821\u20131839",
+    "paper_doi": "10.1002/mrm.28569",
+    "file_name": "rawdata_brain_radial_96proj_12ch.h5",
+    "file_url": "https://zenodo.org/records/3975887/files/rawdata_brain_radial_96proj_12ch.h5",
+    "md5": "6d52f9fd01c0441f3e680811a6839824",
+    "bytes": 53762112,
+    "creators": [
+      "Maier, Oliver",
+      "Baete, Steven H.",
+      "Fyrdahl, Alexander",
+      "Hammernik, Kerstin",
+      "Harrevelt, Seb",
+      "Kasper, Lars",
+      "Karakuzu, Agah",
+      "Loecher, Michael",
+      "Patzig, Franz",
+      "Tian, Ye",
+      "Wang, Ke",
+      "Gallichan, Daniel",
+      "Uecker, Martin",
+      "Knoll, Florian"
+    ],
+    "layout_page": "https://ismrm.github.io/rrsg/challenge_one/"
+  },
+  "mismatches": [
+    "This record is an unofficial second test object. It is not an official qMRI figure and not official nmae.",
+    "This file has no ground-truth image. No NRMSE is reported. Nothing here is phantom-style accuracy.",
+    "This is not a reproduction of Pruessmann et al., MRM 2001.",
+    "This is not a reproduction of Maier et al., MRM 2021.",
+    "This is not a reproduction of the ISMRM RRSG challenge and not a challenge submission.",
+    "This is not in-vivo or scanner validation of the official quantitative maps.",
+    "This is not a clinical diagnostic tool and not a patient-specific digital twin.",
+    "The BrainWeb digital phantom remains the official demo object. This file does not replace it.",
+    "Sensitivities are estimated from acquired samples inside a disk of radius 8 cycles/FOV. They are not the known synthetic BrainWeb coil maps.",
+    "The HDF5 dataset Coils is shape (12, 680, 680). It is not used as the encoding map. The mask dataset on that same 680 grid is not used.",
+    "The HDF5 dataset InScale is shape (1, 300, 300). It is not a reference reconstruction and not ground truth.",
+    "h5py reads rawdata as (1, 512, 96, 12) and trajectory as (3, 512, 96). That matches the BART layout named on the RRSG challenge page. This reader does not reverse axes.",
+    "Trajectory coordinates are the stored kx and ky in units of 1/FOV. kz is zero. The matrix is 300 because the stored coordinates span \u00b1150. The file does not store a millimetre FOV.",
+    "Samples at exactly \u00b1150 sit on N/2 for this even matrix. The positive DFT bin of length 300 stops at 149. Those samples are not dropped or folded.",
+    "Density compensation is a polar-cell ramp |\u03c1| \u0394k \u0394\u03b8 with \u0394k = 300/511 and \u0394\u03b8 = \u03c0/96, divided by one Cartesian cell of area 1. It is used for gridding and for the coil estimate only. It is not in the CG normal equation. It is not Maier et al.'s DCF.",
+    "No sample lies at the origin, so the origin-disk weight used on the BrainWeb radial spokes is not used here.",
+    "The CG normal equation has no Tikhonov term.",
+    "The recorded image is iteration 80 because the relative residual did not fall below 1e-8. That iteration was not chosen by an image error. There is no reference image to score.",
+    "The NUFFT is finufft. It is not the challenge repository's gridding kernel.",
+    "No rotation or flip was applied to match a published figure."
+  ],
+  "stopping_rule": "Stop when ||E^H y - E^H E x|| / ||E^H y|| falls below 1e-8, or at 80 iterations, whichever comes first. The normal equation has no Tikhonov term and no density weights. On this file the tolerance is not reached, so the recorded image is iteration 80. The residual need not be monotone: the NUFFT is not an exact symmetric positive-definite matrix. The iteration with the smallest relative residual is reported and is not the recorded image. That index uses only the normal residual. It is not an image error, and there is no reference image. Choosing this stopping rule is not a reproduction of Maier et al., MRM 2021.",
+  "cross_runner": "The unrounded residual and magnitude percentiles are the recorded run. They are not a cross-runner identity. Iteration 80 has not hit the 1e-8 residual tolerance. A fresh run may differ from the recorded relative residual, from each residual-history entry, and from the recorded minimum residual by at most 5e-4 in absolute value. A fresh gridding magnitude percentile inside the estimated support may differ by at most 1e-6 relative. A fresh CG magnitude percentile inside the support (50, 99, and the maximum) may differ by at most 5e-2 relative. The recorded digits are not replaced by a fresh run. A fresh run is not required to place its residual minimum at the recorded iteration 75. On the recording host, finufft nthreads 1 produced an iteration-80 relative residual of 6.387302447304308e-05, an absolute gap of 8.627690060581159e-05 from the recorded 0.00015014992507885467, and placed the residual minimum at iteration 80. The recorded CG maximum inside the support is 0.0003624088314750092. That one-thread plan produced 0.0003669428867311283, a relative gap of 0.012510885117411167. Gridding percentiles on that plan stayed within 1e-10 relative. Those checks are not a second record.",
+  "protocol": {
+    "matrix": [
+      300,
+      300
+    ],
+    "kmax_per_fov": 150.0,
+    "coordinate_unit": "1/FOV",
+    "millimetre_fov_stored": false,
+    "seed_used": false,
+    "noise_added": false,
+    "tikhonov": 0.0,
+    "display_rotation_or_flip": false
+  },
+  "trajectory": {
+    "n_read": 512,
+    "n_spokes": 96,
+    "n_coils": 12,
+    "samples_per_coil": 49152,
+    "h5_rawdata_shape": [
+      1,
+      512,
+      96,
+      12
+    ],
+    "h5_trajectory_shape": [
+      3,
+      512,
+      96
+    ],
+    "delta_k_per_fov": 0.5870841487279843,
+    "delta_theta_rad": 0.032724923474893676,
+    "k_abs_max": 150.0,
+    "radius_min": 0.2935420582675467,
+    "delta_k_step_abs_error": 2.0043954907178474e-05,
+    "angle_step_abs_error": 4.43465853275371e-08
+  },
+  "unused_datasets": {
+    "Coils": {
+      "shape": [
+        12,
+        680,
+        680
+      ],
+      "dtype": "complex64"
+    },
+    "mask": {
+      "shape": [
+        680,
+        680
+      ],
+      "dtype": "float64"
+    },
+    "InScale": {
+      "shape": [
+        1,
+        300,
+        300
+      ],
+      "dtype": "float32"
+    }
+  },
+  "sensitivities": {
+    "source": "estimated from acquired samples with radius at most 8 cycles/FOV, then sum-of-squares normalization",
+    "known_synthetic_brainweb_maps": false,
+    "hdf5_coils_dataset_used": false,
+    "k_cut_per_fov": 8.0,
+    "calibration_samples": 2688,
+    "sos_percentile": 99.0,
+    "sos_percentile_value": 0.00012161216202251528,
+    "threshold_fraction": 0.15,
+    "threshold": 1.8241824303377292e-05,
+    "support_pixels": 37652,
+    "support_fraction": 0.41835555555555554,
+    "enclosed_hole_pixels": 0,
+    "sum_abs_squared_inside_mean": 1.0
+  },
+  "density_compensation": {
+    "formula": "|rho| * (300/511) * (pi/96) / 1",
+    "used_in_gridding": true,
+    "used_in_coil_estimate": true,
+    "used_in_cg": false,
+    "maier_dcf": false,
+    "origin_disk_weight": false,
+    "divided_by_constant_image_mean": false,
+    "constant_image_mean": {
+      "real": 1.0195268537099116,
+      "imag": -1.7361609393904498e-16
+    }
+  },
+  "nufft": {
+    "library": "finufft",
+    "version": "2.6.0",
+    "eps": 1e-09,
+    "forward": "type 2, isign -1, divided by sqrt(300*300)",
+    "adjoint": "type 1, isign +1, divided by sqrt(300*300)",
+    "coordinate_scale": "2\u03c0 * (cycles/FOV) / 300"
+  },
+  "cg": {
+    "max_iter": 80,
+    "tol": 1e-08,
+    "iterations_run": 80,
+    "recorded_iteration": 80,
+    "hit_tolerance": false,
+    "relative_residual": 0.00015014992507885467,
+    "final_relative_residual": 0.00015014992507885467,
+    "residual_argmin_iteration": 75,
+    "residual_at_argmin": 6.802837280923211e-05,
+    "residual_argmin_is_recorded_image": false,
+    "density_weights_in_normal_equation": false,
+    "tikhonov": 0.0,
+    "data_residual_recorded": 0.033848461053260434,
+    "outside_support_max_abs_before_zero": 0.0,
+    "relative_residual_history": [
+      1.0,
+      0.09473035122957107,
+      0.023536462864722676,
+      0.016742396109140707,
+      0.010741380692073477,
+      0.007348160500917577,
+      0.004983505453180909,
+      0.0036121459140430975,
+      0.0026776342578803043,
+      0.0022149411526767465,
+      0.0014593456770986178,
+      0.0012626806033832379,
+      0.001041578586777082,
+      0.0007368841895126679,
+      0.000593709488873348,
+      0.0004931322368235616,
+      0.00041732390535766404,
+      0.00035880674015252876,
+      0.0006646505880334414,
+      0.0003580610347488933,
+      0.00028764433339033903,
+      0.0002857368349233068,
+      0.0002487237567752029,
+      0.0002461980540686624,
+      0.00023070490472207133,
+      0.00022050331445904237,
+      0.0002754561451235721,
+      0.00023967664207288724,
+      0.00017904882216896673,
+      0.00016466312625146664,
+      0.0001648136545791473,
+      0.000157517156453782,
+      0.00014550018995070793,
+      0.00018501820337786092,
+      0.00020796765233459163,
+      0.00015456000718264243,
+      0.00019309714219345423,
+      0.0001457672389968946,
+      0.00013264938803029676,
+      0.0001665345705020958,
+      0.00014090505451732165,
+      0.00011562210581149147,
+      0.00011827376828490501,
+      0.00011196509149234975,
+      0.00010403394377654185,
+      0.0001018000353147048,
+      0.00015042085709742769,
+      0.00012463186891696477,
+      0.0001100875934759293,
+      0.0001406015405716655,
+      0.00018470755228162434,
+      0.00010121545065571598,
+      9.510052067966298e-05,
+      9.932434348479162e-05,
+      0.00011364011850236324,
+      9.26899991311385e-05,
+      8.398190129289335e-05,
+      9.198963608196155e-05,
+      0.00010100190258926202,
+      8.44498863075513e-05,
+      8.128866691630586e-05,
+      7.635108451483959e-05,
+      9.130775052000449e-05,
+      0.00010940234511870069,
+      8.681435474685976e-05,
+      0.00013322628762440648,
+      7.42874183415614e-05,
+      7.571691934420529e-05,
+      0.00012431282511491117,
+      9.382625027955074e-05,
+      9.422106000898844e-05,
+      7.377252331648247e-05,
+      8.64060076593999e-05,
+      7.791040335301045e-05,
+      6.91533507978968e-05,
+      6.802837280923211e-05,
+      6.950127015541121e-05,
+      8.055939844958378e-05,
+      7.541840878050752e-05,
+      6.816506294996185e-05,
+      0.00015014992507885467
+    ]
+  },
+  "magnitude_inside_support": {
+    "role": "scale check only, not accuracy and not NRMSE",
+    "gridding": {
+      "p50": 8.514648335477029e-05,
+      "p99": 0.00014344158725645244,
+      "max": 0.000273703841593414
+    },
+    "cg_recorded": {
+      "p50": 8.404139291036096e-05,
+      "p99": 0.00014892738792569063,
+      "max": 0.0003624088314750092
+    }
+  },
+  "figure": {
+    "suptitle": "Unofficial second test object. Public RRSG radial brain file (Zenodo 10.5281/zenodo.3975887, CC-BY-4.0). No ground truth. No NRMSE.\nNot a clinical diagnostic tool. Not in-vivo or scanner validation of the quantitative maps. Not a patient-specific digital twin.\nNot a reproduction of Pruessmann et al., MRM 2001, of Maier et al., MRM 2021, or of the RRSG challenge.\nCoils are estimated from the file. They are not the synthetic BrainWeb maps and not the stored 680\u00d7680 Coils dataset.",
+    "display": "Nearest-neighbor pixels. The upper window is the 99.5 percentile of magnitude inside the estimated support. That window is a display scale, not a quantitative unit and not a quantitative map."
+  }
+}

@@ -7,3 +7,4 @@ output_test/
 *.seq
 tmp.seq
 .pytest_cache/
+data/rrsg/*.h5

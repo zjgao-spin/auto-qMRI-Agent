@@ -130,11 +130,13 @@ class RadialEncoder:
         n_coils: int,
         *,
         eps: float = NUFFT_EPS,
+        nthreads: int | None = None,
     ) -> None:
         self.ny = int(ny)
         self.nx = int(nx)
         self.n_coils = int(n_coils)
         self.eps = float(eps)
+        self.nthreads = None if nthreads is None else int(nthreads)
         self.scale = 1.0 / np.sqrt(float(self.ny * self.nx))
         kx = np.ascontiguousarray(np.asarray(kx_index, dtype=np.float64).ravel())
         ky = np.ascontiguousarray(np.asarray(ky_index, dtype=np.float64).ravel())
@@ -144,12 +146,23 @@ class RadialEncoder:
         # First finufft coordinate multiplies the row mode (ky).
         x = ky * (2.0 * np.pi / self.ny)
         y = kx * (2.0 * np.pi / self.nx)
-        self._forward = finufft.Plan(
-            2, (self.ny, self.nx), n_trans=self.n_coils, eps=self.eps, isign=-1, dtype="complex128"
-        )
-        self._adjoint = finufft.Plan(
-            1, (self.ny, self.nx), n_trans=self.n_coils, eps=self.eps, isign=+1, dtype="complex128"
-        )
+        forward_kwargs = {
+            "n_trans": self.n_coils,
+            "eps": self.eps,
+            "isign": -1,
+            "dtype": "complex128",
+        }
+        adjoint_kwargs = {
+            "n_trans": self.n_coils,
+            "eps": self.eps,
+            "isign": +1,
+            "dtype": "complex128",
+        }
+        if self.nthreads is not None:
+            forward_kwargs["nthreads"] = self.nthreads
+            adjoint_kwargs["nthreads"] = self.nthreads
+        self._forward = finufft.Plan(2, (self.ny, self.nx), **forward_kwargs)
+        self._adjoint = finufft.Plan(1, (self.ny, self.nx), **adjoint_kwargs)
         self._forward.setpts(x, y)
         self._adjoint.setpts(x, y)
 

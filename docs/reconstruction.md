@@ -1,6 +1,6 @@
 ## Reconstruction
 
-This is not another quantitative map. It is Cartesian conjugate-gradient SENSE. The first result is the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots are the disk's CSF compartments: at this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain. The [BrainWeb hero slice](#brainweb-hero-slice) below is a separate run on the digital phantom. [Radial sampling](#radial-sampling-on-the-same-brainweb-slice) uses that same BrainWeb object and does not replace the Cartesian records.
+This is not another quantitative map. It is Cartesian conjugate-gradient SENSE. The first result is the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots are the disk's CSF compartments: at this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain. The [BrainWeb hero slice](#brainweb-hero-slice) below is a separate run on the digital phantom. [Radial sampling](#radial-sampling-on-the-same-brainweb-slice) uses that same BrainWeb object and does not replace the Cartesian records. The [unofficial RRSG radial brain](#unofficial-rrsg-radial-brain) file is a second test object with no ground truth. It does not replace the BrainWeb phantom or these records.
 
 The figure is one run of `python scripts/run_recon_demo.py` (seed 42). It shows the pypulseq waveform, the method, and the results together. The waveform draws four of the 32 played TRs (ky rows 0, 32, 16, and 62).
 
@@ -143,6 +143,63 @@ Agreed mismatches, also stored in the JSON:
 - k-space is a finufft NUFFT of the coil images, not an MRzero isochromat simulation and not the Cartesian FFT.
 
 This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a patient-specific digital twin. It does not call MRzero. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021.
+
+### Unofficial RRSG radial brain
+
+This section cites [`partial-volume-freeze.md`](partial-volume-freeze.md) first (SHA-256 `1e57b757c36badd0f82ad6baae26175b37ba98194c2f8174b191f61f1b595aa9`). It does not change that freeze. Official quantitative maps, scoring rules, recovery gates, and official nmae stay as in that note. Magnitude values below are not official qMRI nmae. This file has no ground-truth image. No NRMSE is reported.
+
+The object is the public file `rawdata_brain_radial_96proj_12ch.h5` from the CC-BY-4.0 dataset [doi:10.5281/zenodo.3975887](https://doi.org/10.5281/zenodo.3975887), released with Maier et al., MRM 2021 ([doi:10.1002/mrm.28569](https://doi.org/10.1002/mrm.28569)). Creators on the Zenodo record are Maier, Oliver; Baete, Steven H.; Fyrdahl, Alexander; Hammernik, Kerstin; Harrevelt, Seb; Kasper, Lars; Karakuzu, Agah; Loecher, Michael; Patzig, Franz; Tian, Ye; Wang, Ke; Gallichan, Daniel; Uecker, Martin; and Knoll, Florian. The md5 is `6d52f9fd01c0441f3e680811a6839824` and the size is 53762112 bytes. Fetch it with `python scripts/fetch_rrsg_brain.py`. The URL is `https://zenodo.org/records/3975887/files/rawdata_brain_radial_96proj_12ch.h5`. The HDF5 is not in git. The heart, cardiac, and spiral files from that record are not fetched and are not used. Fetch instructions are in [`data/rrsg/README.md`](../data/rrsg/README.md).
+
+The figure is one run of `python scripts/run_recon_demo.py --phantom rrsg-brain`. That command does not download the file. `--seed` is not used. No noise is added.
+
+![Unofficial RRSG radial brain reconstruction: stored spokes, an estimated coil, gridding, and unregularized CG, with no ground truth](demo_outputs/recon_rrsg_brain.png)
+
+Path: `docs/demo_outputs/recon_rrsg_brain.png`. Exact record: [`docs/demo_outputs/recon_rrsg_brain.json`](demo_outputs/recon_rrsg_brain.json).
+
+**Layout.** h5py reads rawdata as (1, 512, 96, 12) and trajectory as (3, 512, 96). That matches the BART layout named on the RRSG challenge page. This reader does not reverse axes. The page is [challenge one](https://ismrm.github.io/rrsg/challenge_one/). kz is zero. The challenge page's small example file is not this Zenodo file.
+
+**Grid.** Trajectory coordinates are the stored kx and ky in units of 1/FOV. The matrix is 300 because the stored coordinates span ±150. The file does not store a millimetre FOV. There are 96 spokes and 512 samples on each spoke, 49152 samples per coil, 12 coils. Δk is 300/511, JSON `0.5870841487279843`. Δθ is π/96, JSON `0.032724923474893676`. The nearest sample to the origin has radius JSON `0.2935420582675467`. The largest stored step error against 300/511 is JSON `2.0043954907178474e-05`. The largest spoke-angle step error against π/96 is JSON `4.43465853275371e-08`. Samples at exactly ±150 sit on N/2 for this even matrix. The positive DFT bin of length 300 stops at 149. Those samples are not dropped or folded. No rotation or flip was applied to match a published figure.
+
+**NUFFT.** The library is finufft 2.6.0. The forward plan is type 2 with isign −1. The adjoint plan is type 1 with isign +1. Both are divided by `sqrt(300 * 300)`. Requested eps is 1e-9. Coordinates are `2π` times the stored 1/FOV value, divided by 300. The NUFFT is finufft. It is not the challenge repository's gridding kernel.
+
+**Coils.** Sensitivities are estimated from acquired samples inside a disk of radius 8 cycles/FOV. They are not the known synthetic BrainWeb coil maps. That disk contains 2688 samples. Each low-resolution coil image is divided by the square root of the sum of squares where that root is at least 0.15 times its 99th percentile. The 99th percentile is JSON `0.00012161216202251528`. The threshold is JSON `1.8241824303377292e-05`. The support has 37652 pixels, fraction JSON `0.41835555555555554`. Enclosed holes in that support: 0. The mean of sum |S|² inside the support is 1. The HDF5 dataset Coils is shape (12, 680, 680). It is not used as the encoding map. The mask dataset on that same 680 grid is not used. The HDF5 dataset InScale is shape (1, 300, 300). It is not a reference reconstruction and not ground truth. A calibration radius of 16 cycles/FOV left enclosed holes in this sum-of-squares support at the same fraction. Radius 8 did not. That check is not an error against a reference image. This estimate is not ESPIRiT and not NLINV.
+
+**Density compensation.** Density compensation is a polar-cell ramp |ρ| Δk Δθ with Δk = 300/511 and Δθ = π/96, divided by one Cartesian cell of area 1. It is used for gridding and for the coil estimate only. It is not in the CG normal equation. It is not Maier et al.'s DCF. No sample lies at the origin, so the origin-disk weight used on the BrainWeb radial spokes is not used here. A constant image of 1, passed through the estimated coils and these weights, has gridding mean JSON real `1.0195268537099116` and imag `-1.7361609393904498e-16`. The weights were not divided by that mean.
+
+**Stopping rule.** Stop when ||E^H y - E^H E x|| / ||E^H y|| falls below 1e-8, or at 80 iterations, whichever comes first. The normal equation has no Tikhonov term and no density weights. On this file the tolerance is not reached, so the recorded image is iteration 80. The residual need not be monotone: the NUFFT is not an exact symmetric positive-definite matrix. The iteration with the smallest relative residual is reported and is not the recorded image. That index uses only the normal residual. It is not an image error, and there is no reference image. Choosing this stopping rule is not a reproduction of Maier et al., MRM 2021.
+
+The tolerance is not reached. `hit_tolerance` is false. The recorded relative residual is JSON `0.00015014992507885467`. The smallest residual in that history is at iteration 75, JSON `6.802837280923211e-05`. That index is not the recorded image. The data residual of the recorded image is JSON `0.033848461053260434`. Before outside-support pixels were set to zero, their maximum absolute value was 0. The CG normal equation has no Tikhonov term.
+
+Magnitude inside the estimated support is a scale check, not accuracy and not NRMSE. Gridding p50, p99, and max are JSON `8.514648335477029e-05`, `0.00014344158725645244`, and `0.000273703841593414`. Recorded CG p50, p99, and max are JSON `8.404139291036096e-05`, `0.00014892738792569063`, and `0.0003624088314750092`. The figure uses nearest-neighbor pixels. The upper window is the 99.5 percentile of magnitude inside the estimated support. That window is a display scale, not a quantitative unit and not a quantitative map.
+
+The unrounded residual and magnitude percentiles are the recorded run. They are not a cross-runner identity. Iteration 80 has not hit the 1e-8 residual tolerance. A fresh run may differ from the recorded relative residual, from each residual-history entry, and from the recorded minimum residual by at most 5e-4 in absolute value. A fresh gridding magnitude percentile inside the estimated support may differ by at most 1e-6 relative. A fresh CG magnitude percentile inside the support (50, 99, and the maximum) may differ by at most 5e-2 relative. The recorded digits are not replaced by a fresh run. A fresh run is not required to place its residual minimum at the recorded iteration 75. On the recording host, finufft nthreads 1 produced an iteration-80 relative residual of 6.387302447304308e-05, an absolute gap of 8.627690060581159e-05 from the recorded 0.00015014992507885467, and placed the residual minimum at iteration 80. The recorded CG maximum inside the support is 0.0003624088314750092. That one-thread plan produced 0.0003669428867311283, a relative gap of 0.012510885117411167. Gridding percentiles on that plan stayed within 1e-10 relative. Those checks are not a second record.
+
+`nrmse` in the JSON is null. This in-vivo file has no ground-truth image. No phantom-style NRMSE is computed, and no reference reconstruction is treated as truth.
+
+Agreed mismatches, also stored in the JSON:
+
+- This record is an unofficial second test object. It is not an official qMRI figure and not official nmae.
+- This file has no ground-truth image. No NRMSE is reported. Nothing here is phantom-style accuracy.
+- This is not a reproduction of Pruessmann et al., MRM 2001.
+- This is not a reproduction of Maier et al., MRM 2021.
+- This is not a reproduction of the ISMRM RRSG challenge and not a challenge submission.
+- This is not in-vivo or scanner validation of the official quantitative maps.
+- This is not a clinical diagnostic tool and not a patient-specific digital twin.
+- The BrainWeb digital phantom remains the official demo object. This file does not replace it.
+- Sensitivities are estimated from acquired samples inside a disk of radius 8 cycles/FOV. They are not the known synthetic BrainWeb coil maps.
+- The HDF5 dataset Coils is shape (12, 680, 680). It is not used as the encoding map. The mask dataset on that same 680 grid is not used.
+- The HDF5 dataset InScale is shape (1, 300, 300). It is not a reference reconstruction and not ground truth.
+- h5py reads rawdata as (1, 512, 96, 12) and trajectory as (3, 512, 96). That matches the BART layout named on the RRSG challenge page. This reader does not reverse axes.
+- Trajectory coordinates are the stored kx and ky in units of 1/FOV. kz is zero. The matrix is 300 because the stored coordinates span ±150. The file does not store a millimetre FOV.
+- Samples at exactly ±150 sit on N/2 for this even matrix. The positive DFT bin of length 300 stops at 149. Those samples are not dropped or folded.
+- Density compensation is a polar-cell ramp |ρ| Δk Δθ with Δk = 300/511 and Δθ = π/96, divided by one Cartesian cell of area 1. It is used for gridding and for the coil estimate only. It is not in the CG normal equation. It is not Maier et al.'s DCF.
+- No sample lies at the origin, so the origin-disk weight used on the BrainWeb radial spokes is not used here.
+- The CG normal equation has no Tikhonov term.
+- The recorded image is iteration 80 because the relative residual did not fall below 1e-8. That iteration was not chosen by an image error. There is no reference image to score.
+- The NUFFT is finufft. It is not the challenge repository's gridding kernel.
+- No rotation or flip was applied to match a published figure.
+
+This is an educational demo path beside the BrainWeb phantom, not a clinical diagnostic tool, and not in-vivo or scanner validation of the official quantitative maps. It is not a patient-specific digital twin. It does not call MRzero. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021. It is not a reproduction of the ISMRM RRSG challenge.
 
 ## Phantom parameters
 

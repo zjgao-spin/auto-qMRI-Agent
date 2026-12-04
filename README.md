@@ -61,6 +61,8 @@ python scripts/run_recon_demo.py             # Cartesian CG-SENSE on the circula
 python scripts/run_recon_demo.py --phantom brainweb --seed 42  # same path, BrainWeb hero slice
 python scripts/run_recon_demo.py --phantom brainweb-tikhonov --seed 42  # identity Tikhonov on that acquisition
 python scripts/run_recon_demo.py --phantom brainweb-radial --seed 42  # golden-angle spokes on that Ernst image
+python scripts/fetch_rrsg_brain.py  # optional CC-BY-4.0 RRSG brain HDF5; not committed
+python scripts/run_recon_demo.py --phantom rrsg-brain  # unofficial radial brain file, if fetched
 python scripts/run_kspace_process.py --seed 42  # centric k-space fill; pip install pillow
 pip install pytest && pytest tests/ -q
 ```
@@ -74,7 +76,7 @@ Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz` (T1, T2, PD
 
 ## Documentation
 
-- [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice, the identity-Tikhonov comparison on that slice, and golden-angle radial sampling of the same Ernst image
+- [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice, the identity-Tikhonov comparison on that slice, golden-angle radial sampling of the same Ernst image, and an unofficial RRSG radial brain file with no ground truth
 - [K-space filling](docs/kspace-filling.md) — MRzero-Core phase graph on the processed 216×180 grid
 - [Where this demo sits](docs/where-this-demo-sits.md)
 - [Pipeline](docs/pipeline.md)
