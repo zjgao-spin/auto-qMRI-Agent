@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Cartesian CG-SENSE on the circular disk, or on the BrainWeb hero slice.
+"""Cartesian CG-SENSE, or radial sampling, on a teaching phantom.
 
 ``--phantom disk`` (the default) writes the circular-disk figure. That disk
 is not a brain. ``--phantom brainweb`` writes a separate figure for BrainWeb
 subject 04, mid-axial z=182, on the processed even grid. ``--phantom
 brainweb-tikhonov`` writes the identity-Tikhonov comparison on that same
-acquisition. It does not overwrite the unregularized BrainWeb metrics or the
-qMRI hero files. That slice is not in-vivo and not a patient. None of these
-runs is a reproduction of Pruessmann et al., MRM 2001, or of Maier et al.,
-MRM 2021.
+Cartesian acquisition. ``--phantom brainweb-radial`` samples that same
+Ernst-weighted object on golden-angle spokes and reconstructs it. None of
+these runs overwrite the qMRI hero files. The slice is not in-vivo and not
+a patient. None of these runs is a reproduction of Pruessmann et al.,
+MRM 2001, or of Maier et al., MRM 2021.
 """
 
 from __future__ import annotations
@@ -29,20 +30,26 @@ from auto_qmri.recon.brainweb_cgsense import (
     run_brainweb_cartesian_cgsense,
     run_brainweb_tikhonov_comparison,
 )
+from auto_qmri.recon.brainweb_radial import brainweb_radial_document, run_brainweb_radial
 from auto_qmri.recon.cgsense import metrics_document, run_cartesian_cgsense
-from auto_qmri.recon.figures import write_cgsense_figure, write_tikhonov_comparison_figure
+from auto_qmri.recon.figures import (
+    write_cgsense_figure,
+    write_radial_brainweb_figure,
+    write_tikhonov_comparison_figure,
+)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--phantom",
-        choices=("disk", "brainweb", "brainweb-tikhonov"),
+        choices=("disk", "brainweb", "brainweb-tikhonov", "brainweb-radial"),
         default="disk",
         help=(
             "disk: circular WM/GM/CSF phantom. "
-            "brainweb: subject 04, z=182, unregularized. "
-            "brainweb-tikhonov: identity Tikhonov on that same acquisition."
+            "brainweb: subject 04, z=182, unregularized Cartesian. "
+            "brainweb-tikhonov: identity Tikhonov on that Cartesian acquisition. "
+            "brainweb-radial: golden-angle spokes on that same Ernst image."
         ),
     )
     parser.add_argument(
@@ -82,6 +89,25 @@ def main() -> int:
                 t_it=document["tikhonov"]["iterations"],
                 unregularized=document["unregularized"]["nrmse_magnitude_inside_brain"],
                 tikhonov=document["tikhonov"]["nrmse_magnitude_inside_brain"],
+            )
+        )
+        json_path.write_text(json.dumps(document, indent=2) + "\n")
+        print(f"wrote {figure_path}")
+        print(f"wrote {json_path}")
+        return 0
+    elif args.phantom == "brainweb-radial":
+        result = run_brainweb_radial(seed=args.seed)
+        document = brainweb_radial_document(result)
+        json_path = args.out / "recon_radial_brainweb.json"
+        figure_path = args.out / "recon_radial_brainweb.png"
+        write_radial_brainweb_figure(figure_path, result, document)
+        nrmse = document["nrmse_magnitude_inside_brain"]
+        print(
+            "NRMSE gridding {radial_gridding:.6f}  radial CG {radial_cg_sense:.6f}  "
+            "iteration {iteration}  residual {residual:.3e}".format(
+                iteration=document["cg"]["recorded_iteration"],
+                residual=document["cg"]["relative_residual"],
+                **nrmse,
             )
         )
         json_path.write_text(json.dumps(document, indent=2) + "\n")

@@ -1,6 +1,6 @@
 ## Reconstruction
 
-This is not another quantitative map. It is Cartesian conjugate-gradient SENSE. The first result is the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots are the disk's CSF compartments: at this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain. The [BrainWeb hero slice](#brainweb-hero-slice) below is a separate run on the digital phantom.
+This is not another quantitative map. It is Cartesian conjugate-gradient SENSE. The first result is the circular WM/GM/CSF disk (`build_brain_phantom`, 64×64). That disk is not a brain, and it is not the BrainWeb hero. The two dark spots are the disk's CSF compartments: at this flip and TR the long CSF T1 makes them dark. They are not ventricles in a brain. The [BrainWeb hero slice](#brainweb-hero-slice) below is a separate run on the digital phantom. [Radial sampling](#radial-sampling-on-the-same-brainweb-slice) uses that same BrainWeb object and does not replace the Cartesian records.
 
 The figure is one run of `python scripts/run_recon_demo.py` (seed 42). It shows the pypulseq waveform, the method, and the results together. The waveform draws four of the 32 played TRs (ky rows 0, 32, 16, and 62).
 
@@ -85,6 +85,60 @@ Data residual ||E x − y|| is 0.10190688127949664 unregularized and 0.101968756
 ![Identity Tikhonov compared with unregularized Cartesian CG-SENSE on the BrainWeb 216×180 slice](demo_outputs/recon_cgsense_brainweb_tikhonov.png)
 
 Path: `docs/demo_outputs/recon_cgsense_brainweb_tikhonov.png`. The left panel is the grid, in absolute recon NRMSE. The right panel is the relative normal-equation residual versus iteration for both paths, including the zero image at iteration 0. The two residual curves overlie at this scale. Both magnitude-NRMSE histories are in the JSON under `nrmse_magnitude_history`. Exact record: [`docs/demo_outputs/recon_cgsense_brainweb_tikhonov.json`](demo_outputs/recon_cgsense_brainweb_tikhonov.json).
+
+### Radial sampling on the same BrainWeb slice
+
+This section cites [`partial-volume-freeze.md`](partial-volume-freeze.md) first (SHA-256 `1e57b757c36badd0f82ad6baae26175b37ba98194c2f8174b191f61f1b595aa9`). It does not change that freeze. Official quantitative maps, scoring rules, recovery gates, and official nmae stay as in that note and on current `main`. Recon magnitude NRMSE below is not official qMRI nmae.
+
+The object is the Cartesian BrainWeb Ernst image: subject 04, mid-axial z = 182, winner-take-all paint from `build_digital_brain_phantom`. The stored slice is 217×181. The processed grid is 216×180. Voxel size is 1.0 mm. The echo time in that image is the Cartesian path's echo time, JSON `0.0024671111111111113` (2.47 ms). The radial waveform's own echo time is JSON `0.0024659259259259257` (also 2.47 ms when printed to two decimal places). The difference is `1.1851851851856637e-06` seconds. The object was not rebuilt at the radial echo time, so the comparison is the trajectory. Known synthetic coil maps, seed 42. `sigma` is the Cartesian fully sampled multi-coil value at k-space SNR 30, JSON `0.0005168408284138458`. The radial samples do not recompute it.
+
+The figure is one run of `python scripts/run_recon_demo.py --phantom brainweb-radial --seed 42`.
+
+![Golden-angle radial sampling on the processed BrainWeb slice, compared with the existing Cartesian records](demo_outputs/recon_radial_brainweb.png)
+
+Path: `docs/demo_outputs/recon_radial_brainweb.png`. Exact record: [`docs/demo_outputs/recon_radial_brainweb.json`](demo_outputs/recon_radial_brainweb.json).
+
+**Trajectory.** Ninety spokes, 216 samples each, 19440 complex samples per coil. That is the Cartesian R = 2 count (108 phase encodes × 180 readout samples). The readout length is the even image height, and the spoke count is the sample count divided by 216. The spoke count was set by matching the Cartesian R = 2 sample count. It was not chosen by the phantom NRMSE. Spoke `s` is at `(s * π * (√5 − 1) / 2)` modulo π. The golden-angle value is JSON `1.9416110387254666`. Spoke 0 is angle 0, along +kx. `kmax` is `1 / (2 * 1.0 mm)` = 500 cycles/m (JSON `500.0`). Sample `i` is at `(i - 108) * Δk` along the spoke, with `Δk` JSON `4.62962962962963` cycles/m. Sample 0 is −500 cycles/m, sample 108 is the origin, and sample 215 is one step short of +500 cycles/m. The spokes cover that disk. Cartesian k-space corners lie outside it. The waveform draws spokes 0, 45, 22, and 89.
+
+The pypulseq ADC samples sit `1.88e-05` cycles/m off the ideal spokes (JSON `kx` `1.8807870532100424e-05`, `ky` `1.880802244613733e-05`). That is `4.06e-06` of the radial step `Δk`. The gap is gradient-raster rounding. The NUFFT encodes the ideal spokes. It does not encode the waveform samples. The played TR is 14.99 ms (JSON `0.014989999999999979`).
+
+**NUFFT.** Samples and the reconstruction use finufft 2.6.0. The forward plan is type 2 with isign −1. The adjoint plan is type 1 with isign +1. Both are divided by `sqrt(216 * 180)`. Requested `eps` is 1e-9. Coordinates are `2π` times the cycles-per-FOV index, over the matrix length. finufft grids those sums. This NUFFT is the encoding of both the simulated k-space and the solver. It is not the Cartesian FFT. On Cartesian FFT nodes the same scaling matches `fft2c` to about the requested tolerance; the unit test checks that.
+
+**Density compensation.** For `|ρ| > 0` the weight is `|ρ| Δk Δθ / (Δkx Δky)`, with `Δθ = π / 90`. The origin sample on each spoke uses `π (Δk/2)^2 / 90 / (Δkx Δky)`. `Δkx Δky` is one Cartesian cell, so a weight near 1 has the area of one Cartesian sample. These weights are used only in the gridding baseline, before the Roemer combination with the known maps. The CG normal equation does not include those density weights and does not include a Tikhonov term. The weights were not scaled to the brain phantom. A constant image of 1, passed through the same coils and weights, has gridding mean JSON real `0.987620930512763` and imag `0.00017580773254162157`. That mean is a check. The weights were not divided by it. This ramp is not an iterative density compensation, and it is not Maier et al.'s DCF.
+
+**Noise.** The radial draw is circular complex Gaussian, independent across coils and samples, at the Cartesian `sigma`, seed 42. `rms(|radial k-space|)` is JSON `0.1717980484459399`. That rms divided by `sigma` is JSON `332.40030392563614`. The ratio is larger than 30 because the spokes oversample the center of k-space. It is not the protocol SNR.
+
+**Stopping rule.** Stop when ||E^H y - E^H E x|| / ||E^H y|| falls below 1e-8, or at 80 iterations, whichever comes first. This is the same tolerance and iteration cap as the Cartesian BrainWeb path. The normal equation has no Tikhonov term and no density weights. On this radial operator the tolerance is not what selects the image when it has not been reached by iteration 80: the recorded image is then iteration 80. Magnitude NRMSE is not the stopping rule. The iteration with the smallest magnitude NRMSE uses the phantom ground truth. That iteration is not the recorded image. A continuation to 200 iterations on the same samples is a diagnostic. It is not the recorded image. Choosing this stopping rule is not a reproduction of Maier et al., MRM 2021.
+
+The tolerance is not reached. The recorded image is iteration 80, relative residual JSON `1.9471877095258704e-05` (the figure note prints `1.95e-05`). `hit_tolerance` is false. Magnitude NRMSE inside the brain mask is lowest at iteration 62, JSON `0.05768058848287285`. That index uses the phantom ground truth. It is not the recorded image. At iteration 200 the relative residual is JSON `6.749921245900282e-06` and the NRMSE is JSON `0.08628593920265665`, higher than at iteration 80. The data residual of the recorded image is JSON `0.11649903002171136`. The Cartesian white-noise expression `σ √(N − n)` with this sample count and the shared sigma is JSON `0.10191073693029133`. This radial encoding was not shown to have full column rank, and iteration 80 is not claimed to be the least-squares minimizer. The expression is not how the spoke count or the stopping rule was chosen.
+
+| Reconstruction | Role | NRMSE |
+|----------------|------|-------|
+| Fully sampled Roemer | existing Cartesian record | 0.0085 |
+| Unregularized CG-SENSE | existing Cartesian record | 0.0218 |
+| Identity Tikhonov, λ = 5e-4 | existing Cartesian record | 0.0218 |
+| Radial gridding + ramp DCF | this run | 0.1109 |
+| Radial CG, iteration 80 | this run, the recorded image | 0.0585 |
+
+The JSON values are 0.008464269998723996, 0.021831810735084306, 0.021778424124173714, 0.11090885464724475, and 0.058545119097041215. Printed to four decimal places, the iteration-62 NRMSE is 0.0577 and the iteration-200 NRMSE is 0.0863. The recorded radial CG value is about 2.68 times the unregularized Cartesian CG value and about 6.92 times the fully sampled Roemer value. Cartesian zero-filled Roemer on the R = 2 lines remains 0.34683586309761816. Radial gridding is lower than that zero-fill because it does not leave the R = 2 line alias; blur and streaking from one adjoint step remain. No λ was chosen on this radial path.
+
+The circular-disk R = 3 note is still not a measurement on the Cartesian BrainWeb grid. The rise in radial NRMSE from iteration 62 to iteration 200 is this spoke encoding, not that disk record.
+
+Agreed mismatches, also stored in the JSON:
+
+- This radial record is not a reproduction of Pruessmann et al., MRM 2001.
+- This radial record is not a reproduction of Maier et al., MRM 2021.
+- Sensitivities are the known synthetic maps, not estimated from k-space.
+- The object is the winner-take-all Ernst-weighted image from build_digital_brain_phantom, not the official mixed-compartment non-exchange sum.
+- The object is a digital phantom with ground truth, not the no-ground-truth in-vivo challenge data in Maier et al., MRM 2021.
+- Density compensation is an analytical polar-cell ramp divided by the Cartesian cell area. It is used only in the gridding baseline. It is not Maier et al.'s DCF.
+- The CG normal equation does not include those density weights and does not include a Tikhonov term.
+- The spoke count was set by matching the Cartesian R = 2 sample count. It was not chosen by the phantom NRMSE.
+- The recorded image follows the residual rule at iteration 80 when that rule has not hit the tolerance. The earlier NRMSE minimum uses the phantom ground truth and is not that rule.
+- This is not a clinical diagnostic tool, not in-vivo or scanner validation, and not a patient-specific digital twin.
+- k-space is a finufft NUFFT of the coil images, not an MRzero isochromat simulation and not the Cartesian FFT.
+
+This is an educational digital-phantom demo, not a clinical diagnostic tool, and not in-vivo or scanner validation. It is not a patient-specific digital twin. It does not call MRzero. It is not a reproduction of Pruessmann et al., MRM 2001. It is not a reproduction of Maier et al., MRM 2021.
 
 ## Phantom parameters
 

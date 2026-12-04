@@ -253,6 +253,134 @@ def cartesian_spoiled_gre(
     return seq
 
 
+def radial_spoiled_gre(
+    angles_rad: Iterable[float],
+    n_read: int,
+    kmax_per_m: float,
+    *,
+    tr: float = 15e-3,
+    flip_deg: float = 20.0,
+) -> pp.Sequence:
+    """Non-selective 2D radial spoiled GRE, one spoke per TR.
+
+    Each spoke is a full diameter at ``angles_rad`` (radians from +kx toward
+    +ky). Samples are aimed at ``(i - n_read/2) * Δk`` along that direction,
+    with ``Δk = 2 kmax / n_read``. Both gradient axes use the rise time of a
+    full-length readout so a diagonal spoke does not finish its ramp during
+    the ADC. A half-dwell shift on the prephaser is the same device as in
+    ``cartesian_spoiled_gre``.
+
+    The waveform is not an MRzero simulation input. Gradient raster rounding
+    leaves the ADC samples slightly off the ideal spoke; the radial demo
+    records that gap and encodes the ideal coordinates.
+    """
+    n = int(n_read)
+    kmax = float(kmax_per_m)
+    if n < 2 or n % 2 != 0:
+        raise ValueError(f"radial readout length must be an even integer >= 2, got {n}")
+    if kmax <= 0:
+        raise ValueError("kmax_per_m must be positive")
+    angles = [float(a) for a in angles_rad]
+    if not angles:
+        raise ValueError("angles_rad must contain at least one spoke")
+    system = _system()
+    dk = (2.0 * kmax) / n
+    probe = pp.make_trapezoid(
+        channel="x", flat_area=n * dk, flat_time=2.56e-3, system=system
+    )
+    rise = float(probe.rise_time)
+    flat = float(probe.flat_time)
+    gz_spoil = pp.make_trapezoid(channel="z", area=800, duration=1.0e-3, system=system)
+    raster = float(system.grad_raster_time)
+
+    def _readout(angle: float):
+        ct = float(np.cos(angle))
+        st = float(np.sin(angle))
+        gx = pp.make_trapezoid(
+            channel="x",
+            flat_area=n * dk * ct,
+            flat_time=flat,
+            rise_time=rise,
+            system=system,
+        )
+        gy = pp.make_trapezoid(
+            channel="y",
+            flat_area=n * dk * st,
+            flat_time=flat,
+            rise_time=rise,
+            system=system,
+        )
+        step_x = float(gx.amplitude) * float(gx.flat_time) / n
+        step_y = float(gy.amplitude) * float(gy.flat_time) / n
+        gx_pre = pp.make_trapezoid(
+            channel="x",
+            area=-float(gx.area) / 2.0 - 0.5 * step_x,
+            duration=1.0e-3,
+            system=system,
+        )
+        gy_pre = pp.make_trapezoid(
+            channel="y",
+            area=-float(gy.area) / 2.0 - 0.5 * step_y,
+            duration=1.0e-3,
+            system=system,
+        )
+        gx_rew = pp.make_trapezoid(
+            channel="x",
+            area=-(float(gx_pre.area) + float(gx.area)),
+            duration=1.0e-3,
+            system=system,
+        )
+        gy_rew = pp.make_trapezoid(
+            channel="y",
+            area=-(float(gy_pre.area) + float(gy.area)),
+            duration=1.0e-3,
+            system=system,
+        )
+        adc = pp.make_adc(num_samples=n, duration=flat, delay=rise, system=system)
+        return gx, gy, gx_pre, gy_pre, gx_rew, gy_rew, adc
+
+    gx, gy, gx_pre, gy_pre, gx_rew, gy_rew, adc = _readout(angles[0])
+    rf_probe = _rf_block(np.deg2rad(float(flip_deg)), system)
+    fixed = (
+        float(pp.calc_duration(rf_probe))
+        + float(pp.calc_duration(gx_pre, gy_pre))
+        + float(pp.calc_duration(gx, gy, adc))
+        + float(pp.calc_duration(gx_rew, gy_rew, gz_spoil))
+    )
+    remain = float(tr) - fixed
+    if remain < raster:
+        raise ValueError(
+            f"TR {tr * 1e3:.2f} ms is shorter than the radial GRE blocks ({fixed * 1e3:.2f} ms)."
+        )
+    remain = float(np.floor(remain / raster) * raster)
+    remain = max(remain, raster)
+
+    seq = pp.Sequence(system)
+    for angle in angles:
+        rf = _rf_block(np.deg2rad(float(flip_deg)), system)
+        gx, gy, gx_pre, gy_pre, gx_rew, gy_rew, adc = _readout(angle)
+        seq.add_block(rf)
+        seq.add_block(gx_pre, gy_pre)
+        seq.add_block(gx, gy, adc)
+        seq.add_block(gx_rew, gy_rew, gz_spoil)
+        seq.add_block(pp.make_delay(remain))
+    return seq
+
+
+def radial_echo_time_s(seq: pp.Sequence, n_read: int) -> float:
+    """Time from the first RF center to the first-spoke sample closest to k = 0."""
+    out = seq.calculate_kspace(output_as_dict=True)
+    k = np.asarray(out["k_traj_adc"], dtype=np.float64)
+    t_adc = np.asarray(out["t_adc"], dtype=np.float64)
+    t_ex = np.asarray(out["t_excitation"], dtype=np.float64)
+    n = int(n_read)
+    if k.shape[1] < n or t_ex.size == 0:
+        raise ValueError("sequence has no excitation or fewer ADC samples than n_read")
+    radius = np.sqrt(k[0, :n] ** 2 + k[1, :n] ** 2)
+    nearest = int(np.argmin(radius))
+    return float(t_adc[nearest] - t_ex[0])
+
+
 def adc_kspace_cycles(seq: pp.Sequence) -> np.ndarray:
     """ADC k-space samples in cycles/m, shape (3, n_samples), from pypulseq."""
     out = seq.calculate_kspace(output_as_dict=True)
