@@ -104,6 +104,44 @@ def spoiled_gre(
     return seq
 
 
+def free_induction_decay(
+    flip_deg: float = 90.0,
+    n_adc: int = 200,
+    adc_duration: float = 0.200,
+    rf_duration: float = 200e-6,
+) -> pp.Sequence:
+    """One non-selective excitation, then an ADC, with no gradients.
+
+    The block pulse is the same 200 µs hard pulse used by the spoiled GRE,
+    played once. Nothing refocuses it and no imaging gradient is added, so
+    the ADC is a free-induction readout. ``build_demo_sequences`` does not
+    call this function. MRzero imports the radiofrequency event as one
+    instantaneous rotation at the pulse center.
+    """
+    system = _system()
+    if int(n_adc) < 2:
+        raise ValueError(f"n_adc must be at least 2, got {n_adc}")
+    if float(adc_duration) <= 0 or float(rf_duration) <= 0:
+        raise ValueError("adc_duration and rf_duration must be positive")
+    seq = pp.Sequence(system)
+    rf = pp.make_block_pulse(
+        np.deg2rad(flip_deg),
+        system=system,
+        duration=float(rf_duration),
+        delay=system.rf_dead_time,
+        use="excitation",
+    )
+    adc = pp.make_adc(
+        num_samples=int(n_adc),
+        duration=float(adc_duration),
+        delay=system.adc_dead_time,
+        system=system,
+    )
+    seq.add_block(rf)
+    seq.add_block(adc)
+    return seq
+
+
 def spin_echo(te: float, n_adc: int = 32) -> pp.Sequence:
     """90°–180° spin-echo block with echo at ``te`` (pypulseq → MRzero)."""
     system = _system()
