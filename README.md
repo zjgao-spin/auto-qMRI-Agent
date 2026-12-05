@@ -64,6 +64,7 @@ python scripts/run_recon_demo.py --phantom brainweb-radial --seed 42  # golden-a
 python scripts/fetch_rrsg_brain.py  # optional CC-BY-4.0 RRSG brain HDF5; not committed
 python scripts/run_recon_demo.py --phantom rrsg-brain  # unofficial radial brain file, if fetched
 python scripts/run_kspace_process.py --seed 42  # centric k-space fill; pip install pillow
+python scripts/run_fid_demo.py --seed 42  # one excitation, then the FID; not a quantitative map
 pip install pytest && pytest tests/ -q
 ```
 
@@ -78,6 +79,7 @@ Outputs under `output/` include `sequences/*.seq`, `fitted_maps.npz` (T1, T2, PD
 
 - [Reconstruction](docs/reconstruction.md) — Cartesian CG-SENSE on the circular disk and on this BrainWeb slice, the identity-Tikhonov comparison on that slice, golden-angle radial sampling of the same Ernst image, and an unofficial RRSG radial brain file with no ground truth
 - [K-space filling](docs/kspace-filling.md) — MRzero-Core phase graph on the processed 216×180 grid
+- [Free induction decay](docs/fid.md) — one excitation and the simulated ADC samples on one isochromat; not encoding and not a fit
 - [Where this demo sits](docs/where-this-demo-sits.md)
 - [Pipeline](docs/pipeline.md)
 - [Fitting](docs/fitting.md)
